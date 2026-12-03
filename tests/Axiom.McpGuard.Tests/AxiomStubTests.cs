@@ -62,6 +62,10 @@ public sealed class AxiomStubTests : IDisposable
             Assert.Equal(42, response.PinRevision);
             Assert.Contains("safe_echo", response.Approved);
             Assert.Contains("read_file", response.Blocked);
+
+            var capabilities = await client.CapabilitiesAsync(CancellationToken.None);
+            Assert.Contains("mcp.verify_pin", capabilities.Commands);
+            Assert.Contains("enforcement.evaluate", capabilities.Commands);
         }
         finally
         {
