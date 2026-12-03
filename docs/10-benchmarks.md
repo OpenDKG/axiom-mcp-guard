@@ -15,11 +15,11 @@ Axiom.McpGuard benchmark --case shell --iterations 10000
 
 | Payload | Iterations | p50 | p95 | p99 | Max |
 |---|---:|---:|---:|---:|---:|
-| 1 KiB | 10,000 | 0.279 ms | 0.343 ms | **0.410 ms** | 1.280 ms |
-| 512 KiB | 1,000 | 4.078 ms | 4.635 ms | **5.122 ms** | 6.416 ms |
+| 1 KiB | 10,000 | 0.246 ms | 0.526 ms | **0.587 ms** | 1.343 ms |
+| 512 KiB | 1,000 | 3.236 ms | 11.497 ms | **12.656 ms** | 15.157 ms |
 
-Earlier runs on the same machine were slower (1 KiB p99 1.065 ms, 512 KiB p99 18.960 ms), so treat
-these as local indications, not guarantees.
+Runs vary with host load; earlier runs measured 1 KiB p99 0.410 ms and 512 KiB p99 5.122 ms, and
+earlier still 1 KiB 1.065 ms and 512 KiB 18.960 ms. Treat these as local indications, not guarantees.
 
 Targets from the plan were <5 ms p99 at 1 KiB and <50 ms p99 at 512 KiB; both pass locally.
 

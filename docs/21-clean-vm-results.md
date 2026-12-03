@@ -25,12 +25,12 @@ VM: `Win11-E2E` on F:, VirtualBox 7.2.22 headless, snapshot `f029-verified`.
 |---|---|
 | Cold `--version` start (20 runs) | min 36.8 ms, avg **51.2 ms**, max 125.3 ms |
 | Proxy RSS with Python mock server | **10.0 MiB** |
-| 1 KiB `ArgumentInspector` p99 | **1.990 ms** |
-| 512 KiB `ArgumentInspector` p99 | **96.161 ms** (p50 13.899 ms, max 331.397 ms) |
+| 1 KiB `ArgumentInspector` p99 | **1.930-1.990 ms** across runs |
+| 512 KiB `ArgumentInspector` p99 | **96.161-174.812 ms** across two runs (p50 13.9-14.0 ms, max 331-520 ms) |
 
-The 512 KiB p99 is above the 50 ms target on this VM. The p50 is 13.9 ms and the max is 331 ms, which
-points to host/VM scheduling noise or Defender work rather than a linear check cost. A dedicated,
-idle clean VM run is still required; do not claim the 512 KiB target is met yet.
+The 512 KiB p99 is above the 50 ms target on this VM. The p50 stays around 14 ms, while p99 swings
+widely, which points to host/VM scheduling noise or Defender work rather than a linear check cost. A
+dedicated, idle clean VM run is still required; do not claim the 512 KiB target is met yet.
 
 ## Commands used
 
