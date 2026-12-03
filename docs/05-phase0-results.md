@@ -57,7 +57,7 @@ follow-up.
 
 - 1 KiB/512 KiB p99 per-call overhead on a clean Windows 11 VM with Defender enabled. Local
   argument-inspection microbenchmarks are in `docs/10-benchmarks.md` (latest local run: 1 KiB p99
-  0.542 ms, 512 KiB p99 10.328 ms). The local end-to-end stdio path is in
+  0.476 ms, 512 KiB p99 4.916 ms). The local end-to-end stdio path is in
   `docs/20-e2e-benchmark.md` (1 KiB p99 2.065 ms, 512 KiB p99 48.259 ms).
 - 24-hour soak and memory growth. A 30-second local soak showed 10.4 → 10.7 MiB (+2.9%) in
   `docs/12-soak.md`; this is smoke evidence, not a 24-hour release soak.
