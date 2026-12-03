@@ -51,7 +51,8 @@ The stub is contract-faithful, not the production `Axiom.Service`. See `docs/07-
 - 1 KiB/512 KiB p99 per-call overhead on a clean Windows 11 VM with Defender enabled. Local
   argument-inspection microbenchmarks are in `docs/10-benchmarks.md` (1 KiB p99 1.065 ms,
   512 KiB p99 18.960 ms).
-- 24-hour soak and memory growth.
+- 24-hour soak and memory growth. A 30-second local soak showed 10.4 → 10.7 MiB (+2.9%) in
+  `docs/12-soak.md`; this is smoke evidence, not a 24-hour release soak.
 - Axiom production service E2E (the guard-side client, DTOs and stub E2E are implemented).
 - Blackbox signal path (existing Axiom Python bridge vs HTTP verdict route).
 - `subscriptions/listen` long-lived stream behavior with a real modern server.
