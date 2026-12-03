@@ -352,6 +352,19 @@ public sealed class ArgumentInspectorTests : IDisposable
         Assert.False(result.HasBlock);
     }
 
+    [Fact]
+    public void DoesNotFlagANewFilePath()
+    {
+        var path = Path.Combine(_root, "new-file.txt");
+        using var document = JsonDocument.Parse(JsonSerializer.Serialize(new { path }));
+        var inspector = new ArgumentInspector();
+
+        var result = inspector.Inspect(document.RootElement, _root);
+
+        Assert.False(result.HasBlock);
+        Assert.False(result.HasFlag);
+    }
+
     public void Dispose()
     {
         try
