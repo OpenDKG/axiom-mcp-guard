@@ -20,7 +20,7 @@ public sealed class McpProxy
 {
     private readonly ProxyOptions _options;
     private readonly IVerdictProvider _verdictProvider;
-    private readonly PinStore _pinStore;
+    private readonly IPinVerifier _pinVerifier;
     private readonly EvidenceWriter _evidence;
     private readonly PathCanonicalizer _paths;
     private readonly ArgumentInspector _arguments;
@@ -33,12 +33,17 @@ public sealed class McpProxy
     private readonly ConcurrentDictionary<string, ToolDefinition> _toolDefinitions = new(StringComparer.Ordinal);
     private PinEvaluation? _lastPinEvaluation;
     private bool _pinDirty;
+    private int _pinRevision;
 
-    public McpProxy(ProxyOptions options, IVerdictProvider? verdictProvider = null)
+    public McpProxy(
+        ProxyOptions options,
+        IVerdictProvider? verdictProvider = null,
+        IPinVerifier? pinVerifier = null)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _verdictProvider = verdictProvider ?? new AxiomIpcVerdictProvider();
-        _pinStore = new PinStore(options.PinPath);
+        _pinVerifier = pinVerifier
+            ?? new LocalPinVerifier(new PinStore(options.PinPath), options.TrustOnFirstUse);
         _evidence = new EvidenceWriter(options.EvidencePath);
         _paths = new PathCanonicalizer(options.ProtectedPatterns);
         _arguments = new ArgumentInspector(_paths);
@@ -174,6 +179,7 @@ public sealed class McpProxy
             _options.ExecutablePath,
             _serverExecutableHash,
             _era.Era.ToString().ToLowerInvariant(),
+            _pinRevision,
             _options.SessionId,
             arguments,
             inspection,
@@ -408,9 +414,11 @@ public sealed class McpProxy
         }
 
         var identity = BuildIdentity();
-        var evaluation = _pinStore.EvaluateAndUpdate(identity, definitions, _options.TrustOnFirstUse);
+        var verification = await _pinVerifier.VerifyAsync(identity, definitions, cancellationToken).ConfigureAwait(false);
+        var evaluation = verification.Evaluation;
         _lastPinEvaluation = evaluation;
-        _pinDirty = evaluation.HasUnapproved;
+        _pinRevision = verification.Revision;
+        _pinDirty = false;
         var decision = evaluation.HasUnapproved ? "pin_required" : "approved";
         WriteEvidence(
             "MCP_SCHEMA",
@@ -463,7 +471,7 @@ public sealed class McpProxy
             return new PinEvaluation(false, [tool], [], "tool definition was not observed");
         }
 
-        return _pinStore.IsApproved(tool, definition.DefinitionSha256)
+        return _lastPinEvaluation.ApprovedTools.Contains(tool, StringComparer.Ordinal)
             ? new PinEvaluation(false, [], [tool], "approved")
             : new PinEvaluation(false, [tool], [], "tool definition is not approved");
     }
