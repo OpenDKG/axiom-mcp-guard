@@ -439,6 +439,17 @@ public sealed class TaskInspectorTests
 
         Assert.True(result.HasBlock);
     }
+
+    [Fact]
+    public void InspectsSecretInTaskUpdate()
+    {
+        using var document = JsonDocument.Parse("""{"inputResponses":{"value":"AKIA7Q2X4M6P8R2T4V6W"}}""");
+        var inspector = new TaskInspector();
+
+        var result = inspector.InspectUpdate(document.RootElement, Environment.CurrentDirectory);
+
+        Assert.True(result.HasBlock);
+    }
 }
 
 public sealed class ResultInspectorTests
