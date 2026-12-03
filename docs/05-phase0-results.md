@@ -55,10 +55,11 @@ follow-up.
 
 ## What is not measured yet
 
-- 1 KiB/512 KiB p99 per-call overhead on a clean Windows 11 VM with Defender enabled. Local
-  argument-inspection microbenchmarks are in `docs/10-benchmarks.md` (latest local run: 1 KiB p99
-  0.410 ms, 512 KiB p99 5.122 ms). The local end-to-end stdio path is in
-  `docs/20-e2e-benchmark.md` (1 KiB p99 2.012 ms, 512 KiB p99 44.233 ms).
+- 1 KiB/512 KiB p99 per-call overhead on a dedicated idle clean VM. The `Win11-E2E` VM passed the
+  functional real-MCP and protected-path checks; 1 KiB p99 was 1.990 ms and 512 KiB p99 was
+  96.161 ms on that VM, above the 50 ms target and likely affected by host/VM scheduling. See
+  `docs/21-clean-vm-results.md`. Local microbenchmarks are in `docs/10-benchmarks.md`; the local
+  end-to-end stdio path is in `docs/20-e2e-benchmark.md`.
 - 24-hour soak and memory growth. A 30-second local soak showed +3.0% and a 5-minute soak showed
   10.0 → 10.8 MiB (+8.0%) in `docs/12-soak.md`; this is short evidence, not a 24-hour release soak.
 - Axiom production service E2E (the guard-side client, DTOs and stub E2E are implemented).
