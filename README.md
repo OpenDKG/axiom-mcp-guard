@@ -4,7 +4,7 @@
 
 > Status: **Phase 0 spike complete on Windows x64**. This repository is a private engineering spike. It is not a released product, not audited, and not a substitute for Axiom's existing agent guard or Agent Blackbox.
 >
-> Measured locally: NativeAOT binary **4.72 MiB**, cold `--version` start **~19.5 ms avg**, proxy RSS **~8 MiB**, **31 tests passing**. See `docs/05-phase0-results.md`. The pin store and verdicts are still local; the Axiom service integration (`mcp.verify_pin` + `McpContext`) is the next milestone.
+> Measured locally: NativeAOT binary **4.72 MiB**, cold `--version` start **~19.5 ms avg**, proxy RSS **~8 MiB**, **33 tests passing**. See `docs/05-phase0-results.md`. The pin store and verdicts are still local; the Axiom service integration (`mcp.verify_pin` + `McpContext`) is the next milestone.
 
 ## What this is
 
