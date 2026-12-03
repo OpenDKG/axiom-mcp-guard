@@ -10,10 +10,10 @@
 | Duration | 30 s |
 | Samples | 15 |
 | Calls | 15 |
-| RSS first | 10.4 MiB |
-| RSS last | 10.7 MiB |
-| RSS max | 10.7 MiB |
-| Growth | +2.9% |
+| RSS first | 9.9 MiB |
+| RSS last | 10.2 MiB |
+| RSS max | 10.2 MiB |
+| Growth | +3.0% |
 
 That is a smoke-level soak, not a 24-hour release soak. It shows no obvious leak in the short run;
 a 24-hour run on a clean VM is still required.

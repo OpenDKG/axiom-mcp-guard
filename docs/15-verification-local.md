@@ -1,6 +1,6 @@
 ﻿# Connector verification
 
-- Started: 2026-12-03T16:57:15.7532626+01:00
+- Started: 2026-12-03T17:03:02.7174780+01:00
 - Machine: WINDOWS-10
 - OS: Microsoft Windows NT 10.0.19044.0
 - PowerShell: 5.1.19041.7844
@@ -20,7 +20,7 @@ Build succeeded.
     0 Warning(s)
     0 Error(s)
 
-Time Elapsed 00:00:04.78
+Time Elapsed 00:00:03.90
 ```
 
 ## Tests
@@ -29,15 +29,15 @@ Time Elapsed 00:00:04.78
 Test run for D:\Websites\Software\Thin guard connector\tests\Axiom.McpGuard.Tests\bin\Release\net10.0\Axiom.McpGuard.Tests.dll (.NETCoreApp,Version=v10.0)
 A total of 1 test files matched the specified pattern.
 
-Passed!  - Failed:     0, Passed:    73, Skipped:     0, Total:    73, Duration: 1 s - Axiom.McpGuard.Tests.dll (net10.0)
+Passed!  - Failed:     0, Passed:    74, Skipped:     0, Total:    74, Duration: 1 s - Axiom.McpGuard.Tests.dll (net10.0)
 ```
 
 ## NativeAOT publish
 
 ```text
 Determining projects to restore...
-  Restored D:\Websites\Software\Thin guard connector\src\Axiom.McpGuard.Core\Axiom.McpGuard.Core.csproj (in 518 ms).
-  Restored D:\Websites\Software\Thin guard connector\src\Axiom.McpGuard\Axiom.McpGuard.csproj (in 518 ms).
+  Restored D:\Websites\Software\Thin guard connector\src\Axiom.McpGuard.Core\Axiom.McpGuard.Core.csproj (in 494 ms).
+  Restored D:\Websites\Software\Thin guard connector\src\Axiom.McpGuard\Axiom.McpGuard.csproj (in 494 ms).
   Axiom.McpGuard.Core -> D:\Websites\Software\Thin guard connector\src\Axiom.McpGuard.Core\bin\Release\net10.0\Axiom.McpGuard.Core.dll
   Axiom.McpGuard -> D:\Websites\Software\Thin guard connector\src\Axiom.McpGuard\bin\Release\net10.0\win-x64\Axiom.McpGuard.dll
   Generating native code
@@ -47,21 +47,27 @@ Determining projects to restore...
 ## Artifact
 
 - Path: `D:\Websites\Software\Thin guard connector\dist\Axiom.McpGuard.exe`
-- Size: 4.96 MiB (5205504 bytes)
-- SHA256: `94199D879A50C8799BCE2A592A6EA10416B139736F08FFEDB06C9D116C2A6F74`
+- Size: 4.96 MiB (5204992 bytes)
+- SHA256: `832439D3111F08848F8AD964FDB41E8A74D4C75B6517C2C4FCF6C3B0C839C4F9`
 
 ## 1 KiB benchmark
 
 ```text
 case=large payload=1100 bytes iterations=10000
-min=0.261 ms  mean=0.324 ms  p50=0.321 ms  p95=0.370 ms  p99=0.476 ms  max=1.411 ms
+min=0.262 ms  mean=0.289 ms  p50=0.279 ms  p95=0.343 ms  p99=0.410 ms  max=1.280 ms
 ```
 
 ## 512 KiB benchmark
 
 ```text
 case=large payload=524364 bytes iterations=1000
-min=3.647 ms  mean=4.032 ms  p50=3.956 ms  p95=4.491 ms  p99=4.916 ms  max=6.606 ms
+min=3.814 ms  mean=4.156 ms  p50=4.078 ms  p95=4.635 ms  p99=5.122 ms  max=6.416 ms
+```
+
+## Soak
+
+```text
+
 ```
 
 ## Result
@@ -70,5 +76,5 @@ min=3.647 ms  mean=4.032 ms  p50=3.956 ms  p95=4.491 ms  p99=4.916 ms  max=6.606
 - Tests: PASS
 - NativeAOT: PASS
 - Benchmarks: PASS
-- Soak: SKIPPED
-- Finished: 2026-12-03T16:57:50.7216507+01:00
+- Soak: PASS
+- Finished: 2026-12-03T17:04:07.5934329+01:00
