@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+using Axiom.McpGuard.Core.Diagnostics;
 using Axiom.McpGuard.Core.Enforcement.AxiomIpc;
 using Axiom.McpGuard.Core.JsonRpc;
 using Axiom.McpGuard.Core.Pinning;
@@ -86,6 +87,21 @@ internal static class DoctorCommand
             else
             {
                 Ok("evidence", detail);
+            }
+        }
+
+        if (options.TryGetValue("config", out var configPath) && !string.IsNullOrWhiteSpace(configPath))
+        {
+            var expected = options.GetValueOrDefault("expect", "Axiom.McpGuard");
+            var result = ConfigInspector.Inspect(configPath, expected);
+            if (!result.Exists || !result.Readable || !result.ContainsExpected)
+            {
+                Fail("config", result.Detail);
+                failures++;
+            }
+            else
+            {
+                Ok("config", $"{Path.GetFullPath(configPath)} ({result.Length} bytes): {result.Detail}");
             }
         }
 
@@ -200,6 +216,8 @@ internal static class DoctorCommand
               --pin <path>       Pin file to inspect
               --server <path>    MCP server executable (default: from the pin file)
               --evidence <path>  Evidence JSONL path to check
+              --config <path>    MCP client config file to inspect
+              --expect <text>    Wrapper text expected in --config (default: Axiom.McpGuard)
               --axiom-pipe <name> Axiom pipe name (default: Axiom.Service.v1)
               --skip-axiom       Do not probe the Axiom service
               --help             Print this help
