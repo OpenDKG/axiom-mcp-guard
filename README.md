@@ -113,7 +113,19 @@ Smoke a real MCP stdio server through the guard:
 .\scripts\real-mcp-smoke.ps1 -ServerCommand 'C:\Tools\my-server.exe' -ServerArguments '--stdio'
 ```
 
-See `docs/16-real-mcp-smoke.md`.
+See `docs/16-real-mcp-smoke.md`. Print client configuration snippets:
+
+```powershell
+.\scripts\client-matrix.ps1 -ServerCommand 'C:\Tools\my-server.exe' -ServerArguments '--stdio'
+```
+
+See `docs/19-client-matrix.md`. Sign the release artifact:
+
+```powershell
+.\scripts\sign.ps1 -Thumbprint <certificate-thumbprint>
+```
+
+See `docs/18-code-signing.md`.
 
 Install per-user (advisory) or machine-wide (protected):
 
