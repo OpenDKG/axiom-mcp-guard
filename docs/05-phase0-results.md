@@ -9,7 +9,7 @@ Date: 2026-12-03.
 | `dotnet build Axiom.McpGuard.slnx -c Release` | Passed, 0 warnings, 0 errors |
 | `dotnet test tests/Axiom.McpGuard.Tests -c Release` | **40 passed**, 0 failed |
 | NativeAOT publish `-r win-x64` | Passed |
-| NativeAOT binary size | **4.89 MiB** (`Axiom.McpGuard.exe`) |
+| NativeAOT binary size | **4.90 MiB** (`Axiom.McpGuard.exe`) |
 | Cold `--version` start (20 runs) | min 15.4 ms, avg **19.5 ms**, max 78.9 ms |
 | Proxy RSS after 800 ms with legacy mock server | **8.0 MiB** |
 
@@ -48,7 +48,9 @@ The stub is contract-faithful, not the production `Axiom.Service`. See `docs/07-
 
 ## What is not measured yet
 
-- 1 KiB/512 KiB p99 per-call overhead on a clean Windows 11 VM with Defender enabled.
+- 1 KiB/512 KiB p99 per-call overhead on a clean Windows 11 VM with Defender enabled. Local
+  argument-inspection microbenchmarks are in `docs/10-benchmarks.md` (1 KiB p99 1.065 ms,
+  512 KiB p99 18.960 ms).
 - 24-hour soak and memory growth.
 - Axiom production service E2E (the guard-side client, DTOs and stub E2E are implemented).
 - Blackbox signal path (existing Axiom Python bridge vs HTTP verdict route).
