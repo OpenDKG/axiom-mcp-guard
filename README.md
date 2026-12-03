@@ -4,7 +4,7 @@
 
 > Status: **Phase 0 spike complete on Windows x64**. This repository is a private engineering spike. It is not a released product, not audited, and not a substitute for Axiom's existing agent guard or Agent Blackbox.
 >
-> Measured locally: NativeAOT binary **4.82 MiB**, cold `--version` start **~19.5 ms avg**, proxy RSS **~8 MiB**, **35 tests passing**. See `docs/05-phase0-results.md`. The guard now calls `mcp.verify_pin` and `enforcement.evaluate` over the Axiom named pipe; the production Axiom service still needs the `mcp.verify_pin` command.
+> Measured locally: NativeAOT binary **4.85 MiB**, cold `--version` start **~19.5 ms avg**, proxy RSS **~8 MiB**, **37 tests passing**. See `docs/05-phase0-results.md`. The guard now calls `mcp.verify_pin` and `enforcement.evaluate` over the Axiom named pipe; the production Axiom service still needs the `mcp.verify_pin` command.
 
 ## What this is
 
@@ -67,6 +67,15 @@ Axiom.McpGuard --server-id project-tracker --pin .\pins\project-tracker.json -- 
 ```
 
 By default the proxy is in **enforce** mode for high-confidence findings and **audit** mode for advisory findings. Use `--audit` to record only, `--fail-closed` to block a tool call when the guard cannot judge it, and `--axiom-ipc` to ask a local Axiom service through `enforcement.evaluate` (falls back to local verdicts when the service is not running).
+
+In Lite mode, approve or reject changed tools with the local pin commands:
+
+```powershell
+Axiom.McpGuard pins list --pin .\pins\project-tracker.json
+Axiom.McpGuard pins approve --pin .\pins\project-tracker.json --tool read_file
+```
+
+See `docs/08-local-pins.md`.
 
 ## Repository layout
 
