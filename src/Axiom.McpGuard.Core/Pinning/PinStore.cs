@@ -69,7 +69,8 @@ public sealed class PinStore(string path)
                     : tools.Select(tool => new ToolPin(tool.Name, tool.DefinitionSha256, DateTimeOffset.UtcNow, "observed")).ToList();
                 SaveUnlocked(new PinFile(2, new ServerPin(identity, pins, initialPending)));
                 var initialUnapproved = approveAll ? Array.Empty<string>() : tools.Select(tool => tool.Name).ToArray();
-                return new PinEvaluation(false, initialUnapproved, tools.Select(tool => tool.Name).ToArray(), "pin file created");
+                var initialApproved = approveAll ? tools.Select(tool => tool.Name).ToArray() : Array.Empty<string>();
+                return new PinEvaluation(false, initialUnapproved, initialApproved, "pin file created");
             }
 
             var serverChanged = !IdentityEquals(existing.Server.Identity, identity);
