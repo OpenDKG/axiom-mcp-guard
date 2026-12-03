@@ -78,6 +78,7 @@ public static class IpcPipe
 [JsonSerializable(typeof(EnforcementVerdictDto))]
 [JsonSerializable(typeof(VerifyPinRequest))]
 [JsonSerializable(typeof(VerifyPinResponse))]
+[JsonSerializable(typeof(CapabilitiesResponse))]
 internal sealed partial class AxiomIpcJsonContext : JsonSerializerContext;
 
 public sealed class IpcClientException(string code, string message, Exception? inner = null)
