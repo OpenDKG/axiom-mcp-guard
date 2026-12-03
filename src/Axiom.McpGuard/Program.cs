@@ -39,6 +39,11 @@ internal static class Program
             return BenchmarkCommand.Run(args[1..]);
         }
 
+        if (args.Length > 0 && string.Equals(args[0], "evidence", StringComparison.Ordinal))
+        {
+            return EvidenceCommands.Run(args[1..]);
+        }
+
         var separator = Array.IndexOf(args, "--");
         if (separator < 0 || separator == args.Length - 1)
         {
@@ -59,6 +64,8 @@ internal static class Program
         var failClosed = true;
         var trustOnFirstUse = false;
         var useAxiomIpc = false;
+        var evidenceChain = false;
+        string? evidenceKeyPath = null;
         var axiomPipe = IpcPipe.Name;
         var protectedPatterns = new List<string>();
 
@@ -103,6 +110,13 @@ internal static class Program
                 case "--axiom-pipe":
                     axiomPipe = Next(optionArgs, ref index, option);
                     break;
+                case "--evidence-chain":
+                    evidenceChain = true;
+                    break;
+                case "--evidence-key":
+                    evidenceKeyPath = Next(optionArgs, ref index, option);
+                    evidenceChain = true;
+                    break;
                 default:
                     Console.Error.WriteLine($"Axiom.McpGuard: unknown option `{option}`.");
                     PrintUsage();
@@ -120,6 +134,8 @@ internal static class Program
         var serverArguments = serverArgs[1..];
         var resolvedPin = pinPath ?? Path.Combine("pins", $"{Sanitize(serverId)}.json");
         var resolvedEvidence = evidencePath ?? Path.Combine(Environment.CurrentDirectory, "agent-evidence.jsonl");
+        var chainPath = evidenceChain ? resolvedEvidence + ".chain.jsonl" : null;
+        var keyPath = evidenceChain ? evidenceKeyPath ?? resolvedEvidence + ".key" : null;
 
         var options = new ProxyOptions
         {
@@ -132,6 +148,8 @@ internal static class Program
             AuditOnly = auditOnly,
             FailClosed = failClosed,
             TrustOnFirstUse = trustOnFirstUse,
+            EvidenceChainPath = chainPath,
+            EvidenceKeyPath = keyPath,
             ProtectedPatterns = protectedPatterns,
             SessionId = sessionId,
             HostVersion = Version,
@@ -193,6 +211,8 @@ internal static class Program
             Options:
               --pin <path>              Pin file (default: pins/<server-id>.json)
               --evidence <path>         Evidence JSONL (default: ./agent-evidence.jsonl)
+              --evidence-chain         Add an HMAC-chained sidecar for the evidence
+              --evidence-key <path>    HMAC key file (implies --evidence-chain; default: <evidence>.key)
               --cwd <path>              Working directory for the MCP server
               --session <id>            Host session id for evidence
               --protected <glob>        Extra protected path glob (repeatable)
