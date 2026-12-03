@@ -24,6 +24,8 @@ $commit = (git -C $root rev-parse HEAD).Trim()
 & (Join-Path $PSScriptRoot 'publish.ps1') -Runtime $Runtime -Configuration $Configuration -Output $Output
 if ($LASTEXITCODE -ne 0) { throw 'publish.ps1 failed' }
 
+Get-ChildItem $out -Filter *.pdb -File -ErrorAction SilentlyContinue | Remove-Item -Force
+
 $exe = Join-Path $out 'Axiom.McpGuard.exe'
 if (-not (Test-Path $exe)) { throw "Published executable not found: $exe" }
 $item = Get-Item $exe
