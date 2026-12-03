@@ -4,7 +4,7 @@
 
 > Status: **Phase 0 spike complete on Windows x64**. This repository is a private engineering spike. It is not a released product, not audited, and not a substitute for Axiom's existing agent guard or Agent Blackbox.
 >
-> Measured locally: NativeAOT binary **4.91 MiB**, cold `--version` start **~19.5 ms avg**, proxy RSS **~8 MiB idle / ~10.7 MiB under a short soak**, **46 tests passing**. See `docs/05-phase0-results.md`. The guard now calls `mcp.verify_pin` and `enforcement.evaluate` over the Axiom named pipe; the production Axiom service still needs the `mcp.verify_pin` command.
+> Measured locally: NativeAOT binary **4.96 MiB**, cold `--version` start **~19.5 ms avg**, proxy RSS **~8 MiB idle / ~10.7 MiB under a short soak**, **49 tests passing**. See `docs/05-phase0-results.md`. The guard now calls `mcp.verify_pin` and `enforcement.evaluate` over the Axiom named pipe; the production Axiom service still needs the `mcp.verify_pin` command.
 
 ## What this is
 
@@ -84,7 +84,8 @@ Axiom.McpGuard doctor --pin .\pins\project-tracker.json --evidence .\agent-evide
 ```
 
 `--config` checks that the MCP client config still references the guard wrapper. See
-`docs/09-doctor.md`. Measure the inspection hot path:
+`docs/09-doctor.md`. Enable the HMAC evidence chain with `--evidence-chain` and verify it with
+`Axiom.McpGuard evidence verify`; see `docs/13-evidence-chain.md`. Measure the inspection hot path:
 
 ```powershell
 Axiom.McpGuard benchmark --case large --size 1024 --iterations 10000

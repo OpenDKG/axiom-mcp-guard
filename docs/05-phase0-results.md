@@ -7,9 +7,9 @@ Date: 2026-12-03.
 | Check | Result |
 |---|---|
 | `dotnet build Axiom.McpGuard.slnx -c Release` | Passed, 0 warnings, 0 errors |
-| `dotnet test tests/Axiom.McpGuard.Tests -c Release` | **46 passed**, 0 failed |
+| `dotnet test tests/Axiom.McpGuard.Tests -c Release` | **49 passed**, 0 failed |
 | NativeAOT publish `-r win-x64` | Passed |
-| NativeAOT binary size | **4.91 MiB** (`Axiom.McpGuard.exe`) |
+| NativeAOT binary size | **4.96 MiB** (`Axiom.McpGuard.exe`) |
 | Cold `--version` start (20 runs) | min 15.4 ms, avg **19.5 ms**, max 78.9 ms |
 | Proxy RSS after 800 ms with legacy mock server | **8.0 MiB** |
 
@@ -45,6 +45,13 @@ These are local measurements on the development machine, not a clean-VM release 
 - `run_command` with `blocked-target` is blocked by `enforcement.evaluate` (`AXIOM-STUB-BLOCK`).
 
 The stub is contract-faithful, not the production `Axiom.Service`. See `docs/07-axiom-e2e.md`.
+
+## Evidence chain
+
+`--evidence-chain` writes an HMAC-SHA256 sidecar linked to each evidence line. `evidence verify`
+detects edits, deletion, insertion and reordering; `EvidenceChainTests` covers a valid chain and
+both tamper cases. The key is a local 32-byte file (0600 on Unix); OS credential-store storage is a
+follow-up.
 
 ## What is not measured yet
 
