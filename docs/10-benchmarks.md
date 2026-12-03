@@ -15,13 +15,13 @@ Axiom.McpGuard benchmark --case shell --iterations 10000
 
 | Payload | Iterations | p50 | p95 | p99 | Max |
 |---|---:|---:|---:|---:|---:|
-| 1 KiB | 10,000 | 0.311 ms | 0.362 ms | **0.504 ms** | 1.245 ms |
-| 512 KiB | 1,000 | 3.723 ms | 4.193 ms | **4.499 ms** | 4.957 ms |
+| 1 KiB | 10,000 | 0.285 ms | 0.341 ms | **0.463 ms** | 1.285 ms |
+| 512 KiB | 1,000 | 3.662 ms | 4.185 ms | **4.478 ms** | 5.253 ms |
 
 These are from the published NativeAOT binary on 2026-12-03. The optimization replaced the per-rule
 prefix scans with one flat ASCII matcher, bounded the seed-phrase scan instead of materialising every
 word, and added a literal prefilter before the metadata regex. The 512 KiB p99 fell from 12.656 ms
-to 4.499 ms locally, and the clean VM now measures 28.758-33.382 ms p99 (`docs/21-clean-vm-results.md`).
+to 4.478 ms locally, and the clean VM now measures 28.758-33.382 ms p99 (`docs/21-clean-vm-results.md`).
 
 Runs vary with host load; earlier runs measured 1 KiB p99 0.410 ms and 512 KiB p99 5.122 ms, and
 earlier still 1 KiB 1.065 ms and 512 KiB 18.960 ms. Treat these as local indications, not guarantees.
