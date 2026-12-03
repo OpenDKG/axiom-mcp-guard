@@ -59,8 +59,8 @@ follow-up.
   argument-inspection microbenchmarks are in `docs/10-benchmarks.md` (latest local run: 1 KiB p99
   0.410 ms, 512 KiB p99 5.122 ms). The local end-to-end stdio path is in
   `docs/20-e2e-benchmark.md` (1 KiB p99 2.012 ms, 512 KiB p99 44.233 ms).
-- 24-hour soak and memory growth. A 30-second local soak showed 10.4 → 10.7 MiB (+2.9%) in
-  `docs/12-soak.md`; this is smoke evidence, not a 24-hour release soak.
+- 24-hour soak and memory growth. A 30-second local soak showed +3.0% and a 5-minute soak showed
+  10.0 → 10.8 MiB (+8.0%) in `docs/12-soak.md`; this is short evidence, not a 24-hour release soak.
 - Axiom production service E2E (the guard-side client, DTOs and stub E2E are implemented).
 - Blackbox signal path (existing Axiom Python bridge vs HTTP verdict route).
 - `subscriptions/listen` long-lived stream behavior with a real modern server.
