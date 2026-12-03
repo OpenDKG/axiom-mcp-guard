@@ -3,12 +3,14 @@
 param(
     [int]$SoakSeconds = 30,
     [switch]$SkipSoak,
+    [switch]$SkipPublish,
     [string]$Output = 'reports/verification.md'
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$dotnet = if ($env:DOTNET_ROOT) { Join-Path $env:DOTNET_ROOT 'dotnet.exe' } else { 'dotnet' }
+$dotnetExeName = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'dotnet.exe' } else { 'dotnet' }
+$dotnet = if ($env:DOTNET_ROOT) { Join-Path $env:DOTNET_ROOT $dotnetExeName } else { 'dotnet' }
 $report = New-Object System.Collections.Generic.List[string]
 $started = Get-Date
 
@@ -20,8 +22,9 @@ function Add-Line([string]$text) {
 function Run-Step([string]$name, [scriptblock]$action) {
     Add-Line "## $name"
     Add-Line ''
+    $global:LASTEXITCODE = 0
     $output = & $action 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
+    if (-not $? -or $LASTEXITCODE -ne 0) {
         Add-Line '```text'
         Add-Line $output.Trim()
         Add-Line '```'
@@ -36,9 +39,15 @@ function Run-Step([string]$name, [scriptblock]$action) {
 
 Push-Location $root
 try {
+    $commit = (git -C $root rev-parse HEAD 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($commit)) {
+        throw "Failed to resolve git commit SHA: $commit"
+    }
+
     Add-Line '# Connector verification'
     Add-Line ''
     Add-Line "- Started: $($started.ToString('O'))"
+    Add-Line "- Commit: ``$commit``"
     Add-Line "- Machine: $env:COMPUTERNAME"
     Add-Line "- OS: $([System.Environment]::OSVersion.VersionString)"
     Add-Line "- PowerShell: $($PSVersionTable.PSVersion)"
@@ -46,7 +55,10 @@ try {
 
     Run-Step 'Build' { & $dotnet build 'Axiom.McpGuard.slnx' -c Release --nologo }
     Run-Step 'Tests' { & $dotnet test 'tests/Axiom.McpGuard.Tests/Axiom.McpGuard.Tests.csproj' -c Release --nologo --no-build }
-    Run-Step 'NativeAOT publish' { & $dotnet publish 'src/Axiom.McpGuard/Axiom.McpGuard.csproj' -c Release -r win-x64 -p:PublishAot=true --nologo -o 'dist' }
+
+    if (-not $SkipPublish) {
+        Run-Step 'NativeAOT publish' { & $dotnet publish 'src/Axiom.McpGuard/Axiom.McpGuard.csproj' -c Release -r win-x64 -p:PublishAot=true --nologo -o 'dist' }
+    }
 
     $exe = Join-Path $root 'dist/Axiom.McpGuard.exe'
     if (-not (Test-Path $exe)) { throw "Published executable not found: $exe" }
@@ -61,8 +73,9 @@ try {
 
     Add-Line '## 1 KiB benchmark'
     Add-Line ''
+    $global:LASTEXITCODE = 0
     $small = & $exe benchmark --case large --size 1024 --iterations 10000 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) { throw '1 KiB benchmark failed' }
+    if (-not $? -or $LASTEXITCODE -ne 0) { throw '1 KiB benchmark failed' }
     Add-Line '```text'
     Add-Line $small.Trim()
     Add-Line '```'
@@ -70,8 +83,9 @@ try {
 
     Add-Line '## 512 KiB benchmark'
     Add-Line ''
+    $global:LASTEXITCODE = 0
     $large = & $exe benchmark --case large --size 524288 --iterations 1000 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) { throw '512 KiB benchmark failed' }
+    if (-not $? -or $LASTEXITCODE -ne 0) { throw '512 KiB benchmark failed' }
     Add-Line '```text'
     Add-Line $large.Trim()
     Add-Line '```'
@@ -80,8 +94,18 @@ try {
     if (-not $SkipSoak) {
         Add-Line '## Soak'
         Add-Line ''
-        $soak = & (Join-Path $root 'scripts/soak.ps1') -Seconds $SoakSeconds -IntervalSeconds 2 2>&1 | Out-String
-        if ($LASTEXITCODE -ne 0) { throw 'Soak failed' }
+        $shellExe = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh' } else { 'powershell.exe' }
+        $soakScript = Join-Path $root 'scripts/soak.ps1'
+        $global:LASTEXITCODE = 0
+        $soak = & $shellExe -NoProfile -ExecutionPolicy Bypass -File $soakScript -Seconds $SoakSeconds -IntervalSeconds 2 2>&1 | Out-String
+        $soakOk = $?
+        $soakExit = $LASTEXITCODE
+        if (-not $soakOk -or $soakExit -ne 0) {
+            Add-Line '```text'
+            Add-Line $soak.Trim()
+            Add-Line '```'
+            throw "Soak failed (exit $soakExit)"
+        }
         Add-Line '```text'
         Add-Line $soak.Trim()
         Add-Line '```'
@@ -92,7 +116,7 @@ try {
     Add-Line ''
     Add-Line '- Build: PASS'
     Add-Line '- Tests: PASS'
-    Add-Line '- NativeAOT: PASS'
+    Add-Line "- NativeAOT: $(if ($SkipPublish) { 'SKIPPED' } else { 'PASS' })"
     Add-Line '- Benchmarks: PASS'
     Add-Line "- Soak: $(if ($SkipSoak) { 'SKIPPED' } else { 'PASS' })"
     Add-Line "- Finished: $((Get-Date).ToString('O'))"
