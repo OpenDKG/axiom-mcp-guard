@@ -9,7 +9,8 @@ param(
     [string]$ArgumentsJson = '{}',
     [int]$TimeoutSeconds = 10,
     [switch]$Modern,
-    [switch]$NoTrustOnFirstUse
+    [switch]$NoTrustOnFirstUse,
+    [switch]$ExpectError
 )
 
 $ErrorActionPreference = 'Stop'
@@ -106,7 +107,9 @@ try {
         Send $request
         $call = ReadLineWithTimeout
         Write-Host "tools/call: $call"
-        if ($call -match '"error"') { throw "tools/call returned an error: $call" }
+        $hasError = $call -match '"error"'
+        if ($ExpectError -and -not $hasError) { throw "Expected a guard error, got: $call" }
+        if (-not $ExpectError -and $hasError) { throw "tools/call returned an error: $call" }
     }
 
     Write-Host 'REAL MCP SMOKE PASS'

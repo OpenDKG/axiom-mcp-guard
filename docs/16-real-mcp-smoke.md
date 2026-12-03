@@ -38,7 +38,8 @@ $mock = Resolve-Path 'tools\Axiom.McpGuard.MockServer\bin\Release\net10.0\Axiom.
 - the guard starts the real server;
 - the server's `initialize` or `server/discover` response passes through;
 - `tools/list` returns tools and the pin file is created;
-- an optional `tools/call` succeeds (or fails with a clear guard error).
+- an optional `tools/call` succeeds, or fails with the expected guard error when `-ExpectError` is
+  used (for example, a protected path in `read_file`).
 
 It does **not** prove a specific host client (Cursor, Claude Code, Codex, OpenCode) starts the
 wrapper. That is the client-matrix step in `docs/14-release-checklist.md`.
