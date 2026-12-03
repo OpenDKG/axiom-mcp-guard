@@ -2,9 +2,9 @@
 
 **Phase 0 spike and reference implementation for an MCP guard inside the OpenDKG/Axiom ecosystem.**
 
-> Status: **Phase 0 spike complete on Windows x64**. This repository is a private engineering spike. It is not a released product, not audited, and not a substitute for Axiom's existing agent guard or Agent Blackbox.
+> Status: **Phase 0 Lite + security hardening complete on Windows x64**. This repository is an open-source engineering component for the OpenDKG/Axiom ecosystem. It is not a substitute for Axiom's existing agent guard or Agent Blackbox.
 >
-> Measured locally: NativeAOT binary **4.98 MiB**, cold `--version` start **~19.5 ms avg** on the host and **~46 ms avg** in the Win11 VM, proxy RSS **~8 MiB idle / ~10 MiB under a short soak**, **83 tests passing**. The clean VM passed real-MCP and protected-path checks and meets the 1 KiB/512 KiB p99 targets; see `docs/21-clean-vm-results.md` and `docs/05-phase0-results.md`. The guard now calls `mcp.verify_pin` and `enforcement.evaluate` over the Axiom named pipe; the production Axiom service still needs the `mcp.verify_pin` command.
+> Measured locally: NativeAOT binary **5.17 MiB**, **138 tests passing** (0 warnings), 1 KiB p99 **0.341 ms**, 512 KiB p99 **5.123 ms**, Windows DPAPI (`DPAPI1`) HMAC key protection, and real `@modelcontextprotocol/server-filesystem` smoke passing. See `docs/21-clean-vm-results.md` and `docs/05-phase0-results.md`. The service-side `mcp.verify_pin` port is open in `OpenDKG/Axiom#70`.
 
 ## What this is
 
@@ -159,8 +159,15 @@ See `docs/17-release-artifacts.md`.
 | `docs/` | Plan, architecture, threat model, MCP conformance, ADRs |
 | `docs/handoff/` | Implementation handoffs; `04-handoff.md` is the current one |
 
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Committers and reviewers:** OpenDKG / `a-51-50` project maintainers.
+- **Approvers:** OpenDKG repository owners.
+- **Scope:** Only official tagged releases built cleanly from `main` via `.github/workflows/release-signpath.yml` are submitted for signing.
+- **Privacy:** This software is 100% local-first and offline on the hot path; it sends **no telemetry, analytics, or user data** to any external server.
+
 ## License
 
 GNU GPL v3.0 or later. See `LICENSE` and `NOTICE`.
-
-This project is an independent engineering effort. It is not an official Umanitek or OpenDKG release, and no partnership or endorsement is implied.
