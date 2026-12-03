@@ -91,7 +91,13 @@ Axiom.McpGuard doctor --pin .\pins\project-tracker.json --evidence .\agent-evide
 Axiom.McpGuard benchmark --case large --size 1024 --iterations 10000
 ```
 
-See `docs/10-benchmarks.md`.
+See `docs/10-benchmarks.md`. Measure the full stdio path:
+
+```powershell
+.\scripts\e2e-benchmark.ps1
+```
+
+See `docs/20-e2e-benchmark.md`.
 
 Short soak:
 
