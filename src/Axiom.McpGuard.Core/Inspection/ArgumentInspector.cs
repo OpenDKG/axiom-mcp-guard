@@ -115,30 +115,19 @@ public sealed class ArgumentInspector(
         if (CommandKeys.Contains(normalizedKey))
         {
             Add(state, _shell.Inspect(value));
-            Add(state, _secrets.Inspect(value));
         }
 
-        if (UrlKeys.Contains(normalizedKey))
+        if (UrlKeys.Contains(normalizedKey) && ShellRiskDetector.ContainsMetadataEndpoint(value))
         {
-            if (ShellRiskDetector.ContainsMetadataEndpoint(value))
-            {
-                state.Add(new Finding(
-                    RuleIds.MetadataEndpoint,
-                    FindingAction.Block,
-                    FindingSeverity.Critical,
-                    "cloud metadata endpoint",
-                    "The tool argument names a cloud metadata endpoint."));
-            }
-
-            Add(state, _secrets.Inspect(value));
+            state.Add(new Finding(
+                RuleIds.MetadataEndpoint,
+                FindingAction.Block,
+                FindingSeverity.Critical,
+                "cloud metadata endpoint",
+                "The tool argument names a cloud metadata endpoint."));
         }
 
-        if (ContentKeys.Contains(normalizedKey))
-        {
-            Add(state, _secrets.Inspect(value));
-        }
-
-        // Always scan every string for secrets and metadata endpoints, even when the key is not
+        // Scan every string once for secrets and metadata endpoints, even when the key is not
         // recognised. A malicious server can choose any key name.
         Add(state, _secrets.Inspect(value));
         if (ShellRiskDetector.ContainsMetadataEndpoint(value))
