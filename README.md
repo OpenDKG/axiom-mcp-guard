@@ -99,7 +99,13 @@ Short soak:
 .\scripts\soak.ps1 -Seconds 30
 ```
 
-See `docs/12-soak.md`.
+See `docs/12-soak.md`. Run the reproducible local verification gate:
+
+```powershell
+.\scripts\verify.ps1 -SkipSoak
+```
+
+See `docs/14-release-checklist.md` and the local report in `docs/15-verification-local.md`.
 
 Install per-user (advisory) or machine-wide (protected):
 
