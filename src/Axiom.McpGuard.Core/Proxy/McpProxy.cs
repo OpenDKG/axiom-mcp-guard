@@ -103,7 +103,19 @@ public sealed class McpProxy
     {
         while (!cancellationToken.IsCancellationRequested)
         {
-            var line = await client.ReadLineAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            string? line;
+            try
+            {
+                line = await client.ReadLineAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+            catch (JsonRpcFrameTooLargeException)
+            {
+                await client.WriteLineAsync(
+                    JsonRpcMessage.CreateErrorResponse(null, -32001, "JSON-RPC frame exceeded the guard limit."),
+                    cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
             if (line is null)
             {
                 return;
@@ -273,7 +285,19 @@ public sealed class McpProxy
     {
         while (!cancellationToken.IsCancellationRequested)
         {
-            var line = await server.ReadLineAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            string? line;
+            try
+            {
+                line = await server.ReadLineAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+            catch (JsonRpcFrameTooLargeException)
+            {
+                await client.WriteLineAsync(
+                    JsonRpcMessage.CreateErrorResponse(null, -32001, "The MCP server sent a frame above the guard limit."),
+                    cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
             if (line is null)
             {
                 return;
