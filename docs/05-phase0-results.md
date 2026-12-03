@@ -9,7 +9,7 @@ Date: 2026-12-03.
 | `dotnet build Axiom.McpGuard.slnx -c Release` | Passed, 0 warnings, 0 errors |
 | `dotnet test tests/Axiom.McpGuard.Tests -c Release` | **35 passed**, 0 failed |
 | NativeAOT publish `-r win-x64` | Passed |
-| NativeAOT binary size | **4.72 MiB** (`Axiom.McpGuard.exe`) |
+| NativeAOT binary size | **4.82 MiB** (`Axiom.McpGuard.exe`) |
 | Cold `--version` start (20 runs) | min 15.4 ms, avg **19.5 ms**, max 78.9 ms |
 | Proxy RSS after 800 ms with legacy mock server | **8.0 MiB** |
 
