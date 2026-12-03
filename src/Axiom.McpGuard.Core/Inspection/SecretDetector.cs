@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-using System.Buffers;
 using System.Text.RegularExpressions;
 
 namespace Axiom.McpGuard.Core.Inspection;
@@ -29,9 +28,8 @@ public sealed partial class SecretDetector
 
     // One multi-pattern scan decides whether any rule can possibly match. Scanning once for all
     // prefixes is much cheaper than running every rule's prefix check over a large tool payload.
-    private static readonly SearchValues<string> AnyPrefix = SearchValues.Create(
-        Patterns.SelectMany(rule => rule.Prefixes).ToArray(),
-        StringComparison.OrdinalIgnoreCase);
+    private static readonly AsciiLiteralMatcher AnyPrefix = new(
+        Patterns.SelectMany(rule => rule.Prefixes).Distinct(StringComparer.OrdinalIgnoreCase));
 
     public InspectionResult Inspect(string text)
     {
@@ -41,7 +39,7 @@ public sealed partial class SecretDetector
         }
 
         var findings = new List<Finding>();
-        if (text.AsSpan().ContainsAny(AnyPrefix))
+        if (AnyPrefix.ContainsAny(text))
         {
             foreach (var (ruleId, label, pattern, prefixes) in Patterns)
             {
@@ -83,7 +81,7 @@ public sealed partial class SecretDetector
 
     public string Redact(string text)
     {
-        if (string.IsNullOrEmpty(text) || !text.AsSpan().ContainsAny(AnyPrefix))
+        if (string.IsNullOrEmpty(text) || !AnyPrefix.ContainsAny(text))
         {
             return text;
         }
