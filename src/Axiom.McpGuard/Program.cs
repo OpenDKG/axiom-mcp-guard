@@ -24,6 +24,11 @@ internal static class Program
             return 0;
         }
 
+        if (args.Length > 0 && string.Equals(args[0], "pins", StringComparison.Ordinal))
+        {
+            return PinCommands.Run(args[1..]);
+        }
+
         var separator = Array.IndexOf(args, "--");
         if (separator < 0 || separator == args.Length - 1)
         {
