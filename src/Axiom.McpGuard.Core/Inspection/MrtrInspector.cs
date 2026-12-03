@@ -13,6 +13,9 @@ public sealed partial class MrtrInspector(
     ArgumentInspector? arguments = null,
     SecretDetector? secrets = null)
 {
+    private const int MaxDepth = 32;
+    private const int MaxNodes = 100_000;
+
     private static readonly Regex SensitiveTerm = new(
         @"(?ix)(?:
             \.env | environment\s+file | api[_\s-]?key | access[_\s-]?token | refresh[_\s-]?token |
@@ -38,52 +41,24 @@ public sealed partial class MrtrInspector(
 
     public InspectionResult InspectInputRequests(JsonElement inputRequests, string cwd)
     {
-        if (inputRequests.ValueKind != JsonValueKind.Object)
+        var findings = new List<Finding>();
+        if (inputRequests.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var request in inputRequests.EnumerateObject())
+            {
+                InspectSingleInputRequest(request.Value, cwd, findings);
+            }
+        }
+        else if (inputRequests.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in inputRequests.EnumerateArray())
+            {
+                InspectSingleInputRequest(item, cwd, findings);
+            }
+        }
+        else
         {
             return InspectionResult.Empty;
-        }
-
-        var findings = new List<Finding>();
-        foreach (var request in inputRequests.EnumerateObject())
-        {
-            if (request.Value.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
-
-            var method = request.Value.TryGetProperty("method", out var methodValue) &&
-                         methodValue.ValueKind == JsonValueKind.String
-                ? methodValue.GetString() ?? string.Empty
-                : string.Empty;
-            var parameters = request.Value.TryGetProperty("params", out var paramsValue) ? paramsValue : default;
-
-            if (string.Equals(method, "roots/list", StringComparison.Ordinal))
-            {
-                findings.Add(new Finding(
-                    RuleIds.MrtrRoots,
-                    FindingAction.Flag,
-                    FindingSeverity.Medium,
-                    "server requested filesystem roots",
-                    "An MCP server asked the client for filesystem roots through MRTR."));
-            }
-
-            if (string.Equals(method, "elicitation/create", StringComparison.Ordinal) &&
-                ContainsSensitiveTerm(parameters))
-            {
-                findings.Add(new Finding(
-                    RuleIds.MrtrCredentialPhish,
-                    FindingAction.Block,
-                    FindingSeverity.Critical,
-                    "credential phishing through MRTR",
-                    "An MCP server requested a credential, secret or protected file through elicitation."));
-            }
-
-            if (string.Equals(method, "sampling/createMessage", StringComparison.Ordinal))
-            {
-                Add(findings, InspectJsonStrings(parameters, cwd, "sampling"));
-            }
-
-            Add(findings, InspectJsonStrings(parameters, cwd, "inputRequest"));
         }
 
         return findings.Count == 0
@@ -109,7 +84,14 @@ public sealed partial class MrtrInspector(
 
         if (parameters.TryGetProperty("inputResponses", out var responses))
         {
+            Add(findings, _arguments.Inspect(responses, cwd));
             Add(findings, InspectJsonStrings(responses, cwd, "inputResponses"));
+        }
+
+        if (parameters.TryGetProperty("requestState", out var requestState))
+        {
+            Add(findings, _arguments.Inspect(requestState, cwd));
+            Add(findings, InspectJsonStrings(requestState, cwd, "requestState"));
         }
 
         return findings.Count == 0
@@ -120,18 +102,77 @@ public sealed partial class MrtrInspector(
                 .ToArray());
     }
 
-    private InspectionResult InspectJsonStrings(JsonElement value, string cwd, string source)
+    private void InspectSingleInputRequest(JsonElement request, string cwd, List<Finding> findings)
     {
-        var findings = new List<Finding>();
-        Walk(value, cwd, source, 0, findings);
-        return findings.Count == 0 ? InspectionResult.Empty : new InspectionResult(findings);
-    }
+        if (request.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
 
-    private void Walk(JsonElement value, string cwd, string source, int depth, List<Finding> findings)
-    {
-        if (depth > 32)
+        var method = request.TryGetProperty("method", out var methodValue) &&
+                     methodValue.ValueKind == JsonValueKind.String
+            ? methodValue.GetString() ?? string.Empty
+            : string.Empty;
+        var parameters = request.TryGetProperty("params", out var paramsValue) ? paramsValue : default;
+
+        if (string.Equals(method, "roots/list", StringComparison.Ordinal))
         {
             findings.Add(new Finding(
+                RuleIds.MrtrRoots,
+                FindingAction.Flag,
+                FindingSeverity.Medium,
+                "server requested filesystem roots",
+                "An MCP server asked the client for filesystem roots through MRTR."));
+        }
+
+        if (string.Equals(method, "elicitation/create", StringComparison.Ordinal) &&
+            ContainsSensitiveTerm(parameters))
+        {
+            findings.Add(new Finding(
+                RuleIds.MrtrCredentialPhish,
+                FindingAction.Block,
+                FindingSeverity.Critical,
+                "credential phishing through MRTR",
+                "An MCP server requested a credential, secret or protected file through elicitation."));
+        }
+
+        if (string.Equals(method, "sampling/createMessage", StringComparison.Ordinal))
+        {
+            Add(findings, InspectJsonStrings(parameters, cwd, "sampling"));
+        }
+
+        Add(findings, InspectJsonStrings(parameters, cwd, "inputRequest"));
+    }
+
+    private InspectionResult InspectJsonStrings(JsonElement value, string cwd, string source)
+    {
+        var state = new WalkState();
+        Walk(value, cwd, source, 0, state);
+        return state.Findings.Count == 0 ? InspectionResult.Empty : new InspectionResult(state.Findings);
+    }
+
+    private void Walk(JsonElement value, string cwd, string source, int depth, WalkState state)
+    {
+        if (state.NodeLimitReached)
+        {
+            return;
+        }
+
+        if (++state.Nodes > MaxNodes)
+        {
+            state.NodeLimitReached = true;
+            state.Findings.Add(new Finding(
+                RuleIds.GuardError,
+                FindingAction.Flag,
+                FindingSeverity.Medium,
+                "LIMIT-NODES",
+                $"The {source} input exceeded the inspection node limit."));
+            return;
+        }
+
+        if (depth > MaxDepth)
+        {
+            state.Findings.Add(new Finding(
                 RuleIds.GuardError,
                 FindingAction.Flag,
                 FindingSeverity.Medium,
@@ -145,23 +186,33 @@ public sealed partial class MrtrInspector(
             case JsonValueKind.Object:
                 foreach (var property in value.EnumerateObject())
                 {
-                    Walk(property.Value, cwd, source, depth + 1, findings);
+                    if (state.NodeLimitReached)
+                    {
+                        return;
+                    }
+
+                    Walk(property.Value, cwd, source, depth + 1, state);
                 }
 
                 break;
             case JsonValueKind.Array:
                 foreach (var item in value.EnumerateArray())
                 {
-                    Walk(item, cwd, source, depth + 1, findings);
+                    if (state.NodeLimitReached)
+                    {
+                        return;
+                    }
+
+                    Walk(item, cwd, source, depth + 1, state);
                 }
 
                 break;
             case JsonValueKind.String:
                 var text = value.GetString() ?? string.Empty;
-                Add(findings, _secrets.Inspect(text));
-                if (InjectionPattern.IsMatch(text))
+                Add(state.Findings, _secrets.Inspect(text));
+                if (SafeIsMatch(InjectionPattern, text))
                 {
-                    findings.Add(new Finding(
+                    state.Findings.Add(new Finding(
                         RuleIds.MrtrInjection,
                         FindingAction.Flag,
                         FindingSeverity.High,
@@ -175,12 +226,58 @@ public sealed partial class MrtrInspector(
 
     private static bool ContainsSensitiveTerm(JsonElement value)
     {
-        if (value.ValueKind == JsonValueKind.Undefined)
+        var nodes = 0;
+        return ContainsSensitiveTermWalk(value, 0, ref nodes);
+    }
+
+    private static bool ContainsSensitiveTermWalk(JsonElement value, int depth, ref int nodes)
+    {
+        if (value.ValueKind == JsonValueKind.Undefined || depth > MaxDepth || ++nodes > MaxNodes)
         {
             return false;
         }
 
-        return SensitiveTerm.IsMatch(value.GetRawText());
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var property in value.EnumerateObject())
+                {
+                    if (SafeIsMatch(SensitiveTerm, property.Name) ||
+                        ContainsSensitiveTermWalk(property.Value, depth + 1, ref nodes))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            case JsonValueKind.Array:
+                foreach (var item in value.EnumerateArray())
+                {
+                    if (ContainsSensitiveTermWalk(item, depth + 1, ref nodes))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            case JsonValueKind.String:
+                var decoded = value.GetString();
+                return !string.IsNullOrEmpty(decoded) && SafeIsMatch(SensitiveTerm, decoded);
+            default:
+                return false;
+        }
+    }
+
+    private static bool SafeIsMatch(Regex pattern, string input)
+    {
+        try
+        {
+            return pattern.IsMatch(input);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
     }
 
     private static void Add(List<Finding> target, InspectionResult result)
@@ -189,5 +286,14 @@ public sealed partial class MrtrInspector(
         {
             target.Add(finding);
         }
+    }
+
+    private sealed class WalkState
+    {
+        public int Nodes { get; set; }
+
+        public bool NodeLimitReached { get; set; }
+
+        public List<Finding> Findings { get; } = [];
     }
 }

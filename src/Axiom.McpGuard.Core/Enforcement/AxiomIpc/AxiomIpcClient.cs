@@ -58,6 +58,13 @@ public sealed class AxiomIpcClient(
             var response = JsonSerializer.Deserialize(responseLine, AxiomIpcJsonContext.Default.IpcResponse)
                 ?? throw new IpcClientException(IpcErrorCodes.InvalidRequest, "The Axiom service returned an empty response.");
 
+            if (response.Id != envelope.Id)
+            {
+                throw new IpcClientException(
+                    IpcErrorCodes.InvalidRequest,
+                    "The Axiom service returned a response with a mismatched request ID.");
+            }
+
             if (!response.Ok)
             {
                 throw new IpcClientException(
@@ -140,6 +147,13 @@ public sealed class AxiomIpcClient(
             var response = JsonSerializer.Deserialize(responseLine, AxiomIpcJsonContext.Default.IpcResponse)
                 ?? throw new IpcClientException(IpcErrorCodes.InvalidRequest, "The Axiom service returned an empty response.");
 
+            if (response.Id != envelope.Id)
+            {
+                throw new IpcClientException(
+                    IpcErrorCodes.InvalidRequest,
+                    "The Axiom service returned a response with a mismatched request ID.");
+            }
+
             if (!response.Ok)
             {
                 throw new IpcClientException(
@@ -214,6 +228,13 @@ public sealed class AxiomIpcClient(
 
             var response = JsonSerializer.Deserialize(responseLine, AxiomIpcJsonContext.Default.IpcResponse)
                 ?? throw new IpcClientException(IpcErrorCodes.InvalidRequest, "The Axiom service returned an empty response.");
+
+            if (response.Id != envelope.Id)
+            {
+                throw new IpcClientException(
+                    IpcErrorCodes.InvalidRequest,
+                    "The Axiom service returned a response with a mismatched request ID.");
+            }
 
             if (!response.Ok)
             {

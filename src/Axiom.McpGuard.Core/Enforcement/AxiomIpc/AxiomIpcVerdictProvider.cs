@@ -14,8 +14,13 @@ public sealed class AxiomIpcVerdictProvider(
 {
     private readonly AxiomIpcClient _client = client ?? new AxiomIpcClient();
     private readonly LocalVerdictProvider _local = local ?? new LocalVerdictProvider();
+    private bool _serviceAvailable;
 
-    public bool ServiceAvailable { get; private set; }
+    public bool ServiceAvailable
+    {
+        get => Volatile.Read(ref _serviceAvailable);
+        private set => Volatile.Write(ref _serviceAvailable, value);
+    }
 
     public async Task<GuardVerdict> EvaluateAsync(ToolCallContext context, CancellationToken cancellationToken)
     {
@@ -57,10 +62,10 @@ public sealed class AxiomIpcVerdictProvider(
             ServiceAvailable = true;
             return Map(verdict, localVerdict);
         }
-        catch (IpcClientException)
+        catch (IpcClientException exception)
         {
             ServiceAvailable = false;
-            return localVerdict;
+            return GuardVerdict.Unavailable("axiom-ipc", exception.Message);
         }
     }
 

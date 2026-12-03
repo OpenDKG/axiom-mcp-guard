@@ -150,8 +150,18 @@ public sealed class IpcLineReader(Stream stream)
 
 public static class IpcLineWriter
 {
-    public static async Task WriteLineAsync(Stream stream, string line, CancellationToken cancellationToken)
+    public static Task WriteLineAsync(Stream stream, string line, CancellationToken cancellationToken) =>
+        WriteLineAsync(stream, line, IpcProtocol.MaxMessageBytes, cancellationToken);
+
+    public static async Task WriteLineAsync(Stream stream, string line, int maxBytes, CancellationToken cancellationToken)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
+        var byteCount = Encoding.UTF8.GetByteCount(line) + 1;
+        if (byteCount > maxBytes)
+        {
+            throw new IpcClientException(IpcErrorCodes.MessageTooLarge, $"IPC message exceeded the {maxBytes} byte limit.");
+        }
+
         var bytes = Encoding.UTF8.GetBytes(line + "\n");
         await stream.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
         await stream.FlushAsync(cancellationToken).ConfigureAwait(false);

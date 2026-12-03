@@ -31,11 +31,14 @@ public sealed class AxiomIpcClientTests
             var requestLine = await new IpcLineReader(server)
                 .ReadLineAsync(IpcProtocol.MaxResponseBytes, timeout.Token)
                 .ConfigureAwait(false);
+            Assert.NotNull(requestLine);
             Assert.Contains("enforcement.evaluate", requestLine, StringComparison.Ordinal);
             Assert.Contains("mcpContext", requestLine, StringComparison.Ordinal);
 
-            const string response = """
-                {"id":"00000000-0000-0000-0000-000000000001","ok":true,"result":{"requestId":"r1","decision":"block","ruleId":"policy:test","reasonCode":"test","availableStrength":"hostHook","requireUserApproval":false,"canEnforce":true,"blackboxSignalId":null,"evaluatedUtc":"2026-12-03T00:00:00Z","policyRevision":"1","receiptResult":"receipt"}}
+            using var requestDoc = System.Text.Json.JsonDocument.Parse(requestLine);
+            var requestId = requestDoc.RootElement.GetProperty("id").GetString();
+            var response = $$$"""
+                {"id":"{{{requestId}}}","ok":true,"result":{"requestId":"r1","decision":"block","ruleId":"policy:test","reasonCode":"test","availableStrength":"hostHook","requireUserApproval":false,"canEnforce":true,"blackboxSignalId":null,"evaluatedUtc":"2026-12-03T00:00:00Z","policyRevision":"1","receiptResult":"receipt"}}
                 """;
             await IpcLineWriter.WriteLineAsync(server, response, timeout.Token).ConfigureAwait(false);
         }, timeout.Token);
@@ -92,7 +95,7 @@ public sealed class AxiomIpcClientTests
 
         var verdict = await provider.EvaluateAsync(context, CancellationToken.None);
 
-        Assert.Equal(Axiom.McpGuard.Core.Enforcement.GuardDecision.Allow, verdict.Decision);
+        Assert.Equal(Axiom.McpGuard.Core.Enforcement.GuardDecision.Unavailable, verdict.Decision);
         Assert.False(provider.ServiceAvailable);
     }
 }

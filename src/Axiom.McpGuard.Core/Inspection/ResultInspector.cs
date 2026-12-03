@@ -13,6 +13,8 @@ public sealed partial class ResultInspector(
     MrtrInspector? mrtr = null)
 {
     private const int MaxTextChars = 1_000_000;
+    private const int MaxDepth = 32;
+    private const int MaxNodes = 100_000;
 
     private static readonly Regex InjectionPattern = new(
         @"(?ix)(?:
@@ -37,16 +39,15 @@ public sealed partial class ResultInspector(
             return InspectText(result.GetRawText(), "result");
         }
 
+        var findings = new List<Finding>();
         if (result.TryGetProperty("resultType", out var resultType) &&
             resultType.ValueKind == JsonValueKind.String &&
-            string.Equals(resultType.GetString(), "input_required", StringComparison.Ordinal))
+            string.Equals(resultType.GetString(), "input_required", StringComparison.Ordinal) &&
+            result.TryGetProperty("inputRequests", out var inputRequests))
         {
-            return result.TryGetProperty("inputRequests", out var inputRequests)
-                ? _mrtr.InspectInputRequests(inputRequests, cwd)
-                : InspectionResult.Empty;
+            Add(findings, _mrtr.InspectInputRequests(inputRequests, cwd));
         }
 
-        var findings = new List<Finding>();
         if (result.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in content.EnumerateArray())
@@ -77,6 +78,16 @@ public sealed partial class ResultInspector(
             Add(findings, InspectJsonStrings(structured, "structuredContent"));
         }
 
+        if (result.TryGetProperty("contents", out var contents))
+        {
+            Add(findings, InspectJsonStrings(contents, "contents"));
+        }
+
+        if (result.TryGetProperty("messages", out var messages))
+        {
+            Add(findings, InspectJsonStrings(messages, "messages"));
+        }
+
         return findings.Count == 0
             ? InspectionResult.Empty
             : new InspectionResult(findings
@@ -104,7 +115,7 @@ public sealed partial class ResultInspector(
             text = text[..MaxTextChars];
         }
 
-        if (InjectionPattern.IsMatch(text))
+        if (SafeIsMatch(InjectionPattern, text))
         {
             findings.Add(new Finding(
                 RuleIds.PromptInjection,
@@ -118,18 +129,38 @@ public sealed partial class ResultInspector(
         return findings.Count == 0 ? InspectionResult.Empty : new InspectionResult(findings);
     }
 
+    internal InspectionResult InspectElement(JsonElement value, string source) =>
+        InspectJsonStrings(value, source);
+
     private InspectionResult InspectJsonStrings(JsonElement value, string source)
     {
-        var findings = new List<Finding>();
-        Walk(value, source, 0, findings);
-        return findings.Count == 0 ? InspectionResult.Empty : new InspectionResult(findings);
+        var state = new WalkState();
+        Walk(value, source, 0, state);
+        return state.Findings.Count == 0 ? InspectionResult.Empty : new InspectionResult(state.Findings);
     }
 
-    private void Walk(JsonElement value, string source, int depth, List<Finding> findings)
+    private void Walk(JsonElement value, string source, int depth, WalkState state)
     {
-        if (depth > 32)
+        if (state.NodeLimitReached)
         {
-            findings.Add(new Finding(
+            return;
+        }
+
+        if (++state.Nodes > MaxNodes)
+        {
+            state.NodeLimitReached = true;
+            state.Findings.Add(new Finding(
+                RuleIds.GuardError,
+                FindingAction.Flag,
+                FindingSeverity.Medium,
+                "LIMIT-NODES",
+                $"The {source} result exceeded the inspection node limit."));
+            return;
+        }
+
+        if (depth > MaxDepth)
+        {
+            state.Findings.Add(new Finding(
                 RuleIds.GuardError,
                 FindingAction.Flag,
                 FindingSeverity.Medium,
@@ -143,20 +174,42 @@ public sealed partial class ResultInspector(
             case JsonValueKind.Object:
                 foreach (var property in value.EnumerateObject())
                 {
-                    Walk(property.Value, source, depth + 1, findings);
+                    if (state.NodeLimitReached)
+                    {
+                        return;
+                    }
+
+                    Walk(property.Value, source, depth + 1, state);
                 }
 
                 break;
             case JsonValueKind.Array:
                 foreach (var item in value.EnumerateArray())
                 {
-                    Walk(item, source, depth + 1, findings);
+                    if (state.NodeLimitReached)
+                    {
+                        return;
+                    }
+
+                    Walk(item, source, depth + 1, state);
                 }
 
                 break;
             case JsonValueKind.String:
-                Add(findings, InspectText(value.GetString() ?? string.Empty, source));
+                Add(state.Findings, InspectText(value.GetString() ?? string.Empty, source));
                 break;
+        }
+    }
+
+    private static bool SafeIsMatch(Regex pattern, string input)
+    {
+        try
+        {
+            return pattern.IsMatch(input);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
         }
     }
 
@@ -166,5 +219,14 @@ public sealed partial class ResultInspector(
         {
             target.Add(finding);
         }
+    }
+
+    private sealed class WalkState
+    {
+        public int Nodes { get; set; }
+
+        public bool NodeLimitReached { get; set; }
+
+        public List<Finding> Findings { get; } = [];
     }
 }

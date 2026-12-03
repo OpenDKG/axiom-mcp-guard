@@ -18,13 +18,17 @@ public sealed class ArgumentInspector(
 
     private static readonly HashSet<string> PathKeys = new(StringComparer.OrdinalIgnoreCase)
     {
-        "path", "file", "filepath", "filename", "paths", "files", "dir", "directory", "cwd",
-        "target", "source", "destination", "dest", "output", "input", "workspace", "root",
+        "path", "file", "filepath", "file_path", "filename", "file_name", "paths", "files",
+        "dir", "directory", "cwd", "working_directory", "folder", "location", "uri",
+        "target", "target_path", "source", "source_path", "destination", "dest",
+        "output", "output_path", "input", "input_path", "workspace", "root",
+        "src", "dst", "from", "to", "glob",
     };
 
     private static readonly HashSet<string> CommandKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         "command", "cmd", "script", "shell", "commandline", "command_line", "powershell",
+        "args", "argv", "code", "exec", "execute", "bash", "sh", "pwsh", "run", "program", "stdin",
     };
 
     private readonly PathCanonicalizer _paths = paths ?? new PathCanonicalizer();
@@ -45,13 +49,19 @@ public sealed class ArgumentInspector(
 
     private void Walk(JsonElement value, string cwd, string? parentKey, int depth, WalkState state)
     {
+        if (state.NodeLimitReached)
+        {
+            return;
+        }
+
         if (++state.Nodes > MaxNodes)
         {
+            state.NodeLimitReached = true;
             state.Add(new Finding(
                 RuleIds.GuardError,
                 FindingAction.Block,
                 FindingSeverity.High,
-                "argument graph too large",
+                "LIMIT-NODES",
                 "The tool arguments exceeded the inspection node limit."));
             return;
         }
@@ -72,6 +82,11 @@ public sealed class ArgumentInspector(
             case JsonValueKind.Object:
                 foreach (var property in value.EnumerateObject())
                 {
+                    if (state.NodeLimitReached)
+                    {
+                        return;
+                    }
+
                     Walk(property.Value, cwd, property.Name, depth + 1, state);
                 }
 
@@ -79,6 +94,11 @@ public sealed class ArgumentInspector(
             case JsonValueKind.Array:
                 foreach (var item in value.EnumerateArray())
                 {
+                    if (state.NodeLimitReached)
+                    {
+                        return;
+                    }
+
                     Walk(item, cwd, parentKey, depth + 1, state);
                 }
 
@@ -132,6 +152,8 @@ public sealed class ArgumentInspector(
     private sealed class WalkState
     {
         public int Nodes { get; set; }
+
+        public bool NodeLimitReached { get; set; }
 
         public List<Finding> Findings { get; } = [];
 

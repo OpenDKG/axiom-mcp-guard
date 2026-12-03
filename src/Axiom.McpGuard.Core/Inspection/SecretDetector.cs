@@ -9,15 +9,17 @@ namespace Axiom.McpGuard.Core.Inspection;
 /// </summary>
 public sealed partial class SecretDetector
 {
+    private static readonly TimeSpan MatchTimeout = TimeSpan.FromMilliseconds(50);
+
     private static readonly (string RuleId, string Label, Regex Pattern, string[] Prefixes)[] Patterns =
     [
-        (RuleIds.AwsKey, "AWS access key", new Regex(@"\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA)[0-9A-Z]{16}\b", RegexOptions.CultureInvariant), ["AKIA", "ASIA", "AGPA", "AIDA", "AROA", "ANPA", "ANVA"]),
-        (RuleIds.GitHubToken, "GitHub token", new Regex(@"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,})\b", RegexOptions.CultureInvariant), ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]),
-        (RuleIds.ProviderKey, "provider API key", new Regex(@"\b(?:sk-[A-Za-z0-9]{20,}|sk-ant-[A-Za-z0-9_\-]{20,}|xox[baprs]-[A-Za-z0-9\-]{20,})\b", RegexOptions.CultureInvariant), ["sk-", "xox"]),
-        (RuleIds.PrivateKey, "private key", new Regex(@"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----", RegexOptions.CultureInvariant), ["-----BEGIN"]),
-        (RuleIds.Authorization, "authorization header", new Regex(@"\b(?:Bearer|Basic|Digest)\s+[A-Za-z0-9\-._~+/]{8,}=*", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase), ["Bearer", "Basic", "Digest"]),
-        (RuleIds.UrlUserInfo, "URL user information", new Regex(@"://[^/\s:@]+:[^/\s@]+@", RegexOptions.CultureInvariant), ["://"]),
-        (RuleIds.CurlUser, "curl -u credential", new Regex(@"\bcurl\b[^\r\n]*?(?:-u|--user)\s+\S+", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase), ["curl"]),
+        (RuleIds.AwsKey, "AWS access key", new Regex(@"\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA)[0-9A-Z]{16}\b", RegexOptions.CultureInvariant, MatchTimeout), ["AKIA", "ASIA", "AGPA", "AIDA", "AROA", "ANPA", "ANVA"]),
+        (RuleIds.GitHubToken, "GitHub token", new Regex(@"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,})\b", RegexOptions.CultureInvariant, MatchTimeout), ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]),
+        (RuleIds.ProviderKey, "provider API key", new Regex(@"\b(?:sk-(?:proj|svcacct|admin|ant|or-v1)-[A-Za-z0-9_\-]{20,}|sk-[A-Za-z0-9]{20,}|sk_live_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9\-]{20,})\b", RegexOptions.CultureInvariant, MatchTimeout), ["sk-", "sk_live_", "xox"]),
+        (RuleIds.PrivateKey, "private key", new Regex(@"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP |ENCRYPTED )?PRIVATE KEY-----", RegexOptions.CultureInvariant, MatchTimeout), ["-----BEGIN"]),
+        (RuleIds.Authorization, "authorization header", new Regex(@"\b(?:Bearer|Basic|Digest)\s+(?<cred>[A-Za-z0-9\-._~+/]{8,}=*)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, MatchTimeout), ["Bearer", "Basic", "Digest"]),
+        (RuleIds.UrlUserInfo, "URL user information", new Regex(@"://(?<cred>[^/\s:@]+:[^/\s@]+)@", RegexOptions.CultureInvariant, MatchTimeout), ["://"]),
+        (RuleIds.CurlUser, "curl -u credential", new Regex(@"\bcurl\b[^\r\n]*?\s(?:--user(?:=|\s+)|-u\s+|-u(?=\S+:\S+))(?<cred>""[^""\r\n]+""|'[^'\r\n]+'|\S+)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, MatchTimeout), ["curl"]),
     ];
 
     private static readonly HashSet<string> PlaceholderFragments = new(StringComparer.OrdinalIgnoreCase)
@@ -48,20 +50,27 @@ public sealed partial class SecretDetector
                     continue;
                 }
 
-                foreach (Match match in pattern.Matches(text))
+                try
                 {
-                    if (IsPlaceholder(match.Value))
+                    foreach (Match match in pattern.Matches(text))
                     {
-                        continue;
-                    }
+                        if (IsPlaceholder(GetCredentialCandidate(match)))
+                        {
+                            continue;
+                        }
 
-                    findings.Add(new Finding(
-                        ruleId,
-                        FindingAction.Block,
-                        FindingSeverity.Critical,
-                        label,
-                        $"A {label} was found in the tool data; the value is withheld."));
-                    break;
+                        findings.Add(new Finding(
+                            ruleId,
+                            FindingAction.Block,
+                            FindingSeverity.Critical,
+                            label,
+                            $"A {label} was found in the tool data; the value is withheld."));
+                        break;
+                    }
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    // Skip timed-out pattern safely rather than crashing inspection.
                 }
             }
         }
@@ -81,25 +90,43 @@ public sealed partial class SecretDetector
 
     public string Redact(string text)
     {
-        if (string.IsNullOrEmpty(text) || !AnyPrefix.ContainsAny(text))
+        if (string.IsNullOrEmpty(text))
         {
             return text;
         }
 
         var redacted = text;
-        foreach (var (ruleId, _, pattern, prefixes) in Patterns)
+        if (AnyPrefix.ContainsAny(redacted))
         {
-            if (!HasAnyPrefix(redacted, prefixes))
+            foreach (var (ruleId, _, pattern, prefixes) in Patterns)
             {
-                continue;
-            }
+                if (!HasAnyPrefix(redacted, prefixes))
+                {
+                    continue;
+                }
 
-            redacted = pattern.Replace(redacted, match =>
-                IsPlaceholder(match.Value) ? match.Value : $"[REDACTED:{ruleId}]");
+                try
+                {
+                    redacted = pattern.Replace(redacted, match =>
+                        IsPlaceholder(GetCredentialCandidate(match)) ? match.Value : $"[REDACTED:{ruleId}]");
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    // Skip timed-out pattern safely.
+                }
+            }
+        }
+
+        if (LooksLikeSeedPhrase(redacted))
+        {
+            return $"[REDACTED:{RuleIds.SeedPhrase}]";
         }
 
         return redacted;
     }
+
+    private static string GetCredentialCandidate(Match match) =>
+        match.Groups["cred"].Success ? match.Groups["cred"].Value : match.Value;
 
     private static bool HasAnyPrefix(string text, string[] prefixes)
     {
