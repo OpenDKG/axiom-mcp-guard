@@ -147,18 +147,19 @@ public sealed partial class PathCanonicalizer
     private static string ResolveExistingAncestor(string path)
     {
         var current = path;
-        for (var depth = 0; depth < 32; depth++)
+        var suffix = new Stack<string>();
+        for (var depth = 0; depth < 64; depth++)
         {
             try
             {
                 if (Directory.Exists(current))
                 {
-                    return ResolveDirectory(new DirectoryInfo(current));
+                    return AppendSuffix(ResolveDirectory(new DirectoryInfo(current)), suffix);
                 }
 
                 if (File.Exists(current))
                 {
-                    return ResolveFile(new FileInfo(current));
+                    return AppendSuffix(ResolveFile(new FileInfo(current)), suffix);
                 }
             }
             catch (IOException)
@@ -176,10 +177,28 @@ public sealed partial class PathCanonicalizer
                 break;
             }
 
+            var name = Path.GetFileName(current);
+            if (!string.IsNullOrEmpty(name))
+            {
+                suffix.Push(name);
+            }
+
             current = parent;
         }
 
         return path;
+    }
+
+    private static string AppendSuffix(string resolvedAncestor, Stack<string> suffix)
+    {
+        if (suffix.Count == 0)
+        {
+            return resolvedAncestor;
+        }
+
+        var parts = new List<string> { resolvedAncestor };
+        parts.AddRange(suffix);
+        return Path.Combine(parts.ToArray());
     }
 
     private static string ResolveFile(FileInfo file)
