@@ -7,4 +7,8 @@
     <NoWarn>$(NoWarn);SYSLIB1054;CA1822;CA1826</NoWarn>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Axiom.McpGuard.Tests" />
+  </ItemGroup>
+
 </Project>
