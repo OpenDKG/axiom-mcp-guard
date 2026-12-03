@@ -1,8 +1,12 @@
-# Axiom IPC contract proposal (MCP)
+# Axiom IPC contract (MCP)
 
-The proxy already contains a minimal same-user named-pipe client for Axiom's existing
-`enforcement.evaluate` command and a proposed additive `McpContext`. This document is the contract
-the Axiom service should adopt in the MCP milestone.
+**Guard status:** implemented guard-side and validated against `Axiom.McpGuard.AxiomStub`.
+**Production service status:** `enforcement.evaluate` already exists in `Axiom.Service`;
+`mcp.verify_pin` is the next service-side change.
+
+The proxy contains a same-user named-pipe client for `enforcement.evaluate` with an additive
+`McpContext`, and for `mcp.verify_pin`. This document is the contract the Axiom service should adopt
+in the MCP milestone.
 
 ## `mcp.verify_pin`
 
