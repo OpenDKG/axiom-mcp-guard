@@ -1,0 +1,85 @@
+# Axiom MCP Guard
+
+**Phase 0 spike and reference implementation for an MCP guard inside the OpenDKG/Axiom ecosystem.**
+
+> Status: **Phase 0 spike complete on Windows x64**. This repository is a private engineering spike. It is not a released product, not audited, and not a substitute for Axiom's existing agent guard or Agent Blackbox.
+>
+> Measured locally: NativeAOT binary **4.72 MiB**, cold `--version` start **~19.5 ms avg**, proxy RSS **~8 MiB**, **31 tests passing**. See `docs/05-phase0-results.md`. The pin store and verdicts are still local; the Axiom service integration (`mcp.verify_pin` + `McpContext`) is the next milestone.
+
+## What this is
+
+A small, NativeAOT-friendly .NET stdio proxy that sits between an MCP client and a local MCP server. It is intended to become `Axiom.McpGuard`, the MCP-specific layer that complements Axiom's existing:
+
+- `AgentCommandGuard` (local pre-tool checks in agent hooks),
+- `enforcement.evaluate` (policy verdicts and `EnforcementReceiptV1` receipts),
+- `agent-evidence.jsonl` (local evidence feed),
+- Agents / Guard Health UI.
+
+It does **not** replace Axiom, Agent Blackbox, or Axiom's agent hooks. It covers the MCP surface: tool schemas, server identity, tool arguments, tool results, MRTR input requests, and task results.
+
+## Scope for v0.1
+
+- Local **stdio** MCP servers only.
+- Dual-era MCP: legacy `2025-11-25` and modern `2026-07-28`.
+- Passive era detection; the proxy never sends an unsolicited `server/discover` probe.
+- Full tool-definition pinning (name, title, description, input/output schema, annotations, icons).
+- Server executable / args / cwd / env-key pinning.
+- Argument inspection for protected paths, secrets, destructive shell patterns and metadata endpoints.
+- Result inspection for secret leakage, prompt-injection signals and oversized output.
+- MRTR (`input_required`) inspection: `inputRequests`, retry `arguments`, and `inputResponses`.
+- `tasks/get` result inspection.
+- `subscriptions/listen` / legacy `tools/list_changed` pin invalidation.
+- Local verdicts plus an optional Axiom named-pipe enforcement client.
+- Append-only JSONL evidence in Axiom's existing `agent-evidence.jsonl` shape.
+
+## Non-goals
+
+- Remote Streamable HTTP MCP / OAuth.
+- A new firewall, DNS filter, process monitor or OS sandbox.
+- A replacement for Axiom's 11 agent-hook adapters.
+- A Rust rewrite of `AgentCommandGuard`.
+- An external ruleset updater (v0.1 embeds its baseline rules).
+- A localhost dashboard.
+
+## Current limitations
+
+- The pin store is a local JSON file in this spike; the service-owned `mcp.verify_pin` store is the next step.
+- Per-user installation is **advisory**: a same-user agent can replace the shim or edit its MCP config. Protected mode requires a machine-wide install and service fingerprints; see `docs/02-threat-model.md`.
+- `subscriptions/listen` is handled for pin invalidation, but a real long-lived stream needs an integration test with a modern server.
+- Task result inspection is implemented for `tasks/get`/`tasks/update`; a task handle that is never polled is passed through.
+- No remote MCP HTTP proxy; no OAuth; no OS sandbox.
+
+## Build
+
+Requires the .NET 10 SDK and, for NativeAOT on Windows, the MSVC build tools.
+
+```powershell
+dotnet build Axiom.McpGuard.slnx -c Release
+dotnet test tests/Axiom.McpGuard.Tests/Axiom.McpGuard.Tests.csproj -c Release
+dotnet publish src/Axiom.McpGuard/Axiom.McpGuard.csproj -c Release -r win-x64 -p:PublishAot=true
+```
+
+## Run
+
+```powershell
+Axiom.McpGuard --server-id project-tracker --pin .\pins\project-tracker.json -- C:\Tools\project-tracker\server.exe --stdio
+```
+
+By default the proxy is in **enforce** mode for high-confidence findings and **audit** mode for advisory findings. Use `--audit` to record only, `--fail-closed` to block a tool call when the guard cannot judge it, and `--axiom-ipc` to ask a local Axiom service through `enforcement.evaluate` (falls back to local verdicts when the service is not running).
+
+## Repository layout
+
+| Path | Purpose |
+|---|---|
+| `src/Axiom.McpGuard.Core` | Protocol, pinning, inspection, verdicts, IPC client |
+| `src/Axiom.McpGuard` | NativeAOT stdio proxy entry point |
+| `tools/Axiom.McpGuard.MockServer` | Legacy/modern MCP mock server for tests |
+| `tests/Axiom.McpGuard.Tests` | Unit and integration tests |
+| `docs/` | Plan, architecture, threat model, MCP conformance, ADRs |
+| `docs/handoff/` | Historical handoffs 01–03 for context |
+
+## License
+
+GNU GPL v3.0 or later. See `LICENSE` and `NOTICE`.
+
+This project is an independent engineering effort. It is not an official Umanitek or OpenDKG release, and no partnership or endorsement is implied.
