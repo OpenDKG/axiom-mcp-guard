@@ -4,7 +4,7 @@
 
 > Status: **Phase 0 spike complete on Windows x64**. This repository is a private engineering spike. It is not a released product, not audited, and not a substitute for Axiom's existing agent guard or Agent Blackbox.
 >
-> Measured locally: NativeAOT binary **4.96 MiB**, cold `--version` start **~19.5 ms avg** on the host and **~51 ms avg** in the Win11 VM, proxy RSS **~8 MiB idle / ~10 MiB under a short soak**, **74 tests passing**. The clean VM passed real-MCP and protected-path checks; see `docs/21-clean-vm-results.md`. See `docs/05-phase0-results.md`. The guard now calls `mcp.verify_pin` and `enforcement.evaluate` over the Axiom named pipe; the production Axiom service still needs the `mcp.verify_pin` command.
+> Measured locally: NativeAOT binary **4.96 MiB**, cold `--version` start **~19.5 ms avg** on the host and **~51 ms avg** in the Win11 VM, proxy RSS **~8 MiB idle / ~10 MiB under a short soak**, **75 tests passing**. The clean VM passed real-MCP and protected-path checks; see `docs/21-clean-vm-results.md`. See `docs/05-phase0-results.md`. The guard now calls `mcp.verify_pin` and `enforcement.evaluate` over the Axiom named pipe; the production Axiom service still needs the `mcp.verify_pin` command.
 
 ## What this is
 
