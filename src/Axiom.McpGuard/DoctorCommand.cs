@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+using Axiom.McpGuard.Core.Audit;
 using Axiom.McpGuard.Core.Diagnostics;
 using Axiom.McpGuard.Core.Enforcement.AxiomIpc;
 using Axiom.McpGuard.Core.JsonRpc;
@@ -87,6 +88,38 @@ internal static class DoctorCommand
             else
             {
                 Ok("evidence", detail);
+            }
+        }
+
+        if (options.TryGetValue("chain", out var chainPath) && !string.IsNullOrWhiteSpace(chainPath))
+        {
+            if (!options.TryGetValue("evidence", out var chainEvidence) || string.IsNullOrWhiteSpace(chainEvidence))
+            {
+                Fail("evidence chain", "--chain requires --evidence");
+                failures++;
+            }
+            else
+            {
+                var keyPath = options.GetValueOrDefault("chain-key", chainEvidence + ".key");
+                try
+                {
+                    var key = File.ReadAllBytes(Path.GetFullPath(keyPath));
+                    var chainResult = EvidenceChain.Verify(chainEvidence, chainPath, key);
+                    if (chainResult.Valid)
+                    {
+                        Ok("evidence chain", $"{chainResult.Entries} entries");
+                    }
+                    else
+                    {
+                        Fail("evidence chain", chainResult.Error ?? "invalid");
+                        failures++;
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    Fail("evidence chain", exception.Message);
+                    failures++;
+                }
             }
         }
 
@@ -218,6 +251,8 @@ internal static class DoctorCommand
               --evidence <path>  Evidence JSONL path to check
               --config <path>    MCP client config file to inspect
               --expect <text>    Wrapper text expected in --config (default: Axiom.McpGuard)
+              --chain <path>     Verify the evidence chain sidecar
+              --chain-key <path> HMAC key for --chain (default: <evidence>.key)
               --axiom-pipe <name> Axiom pipe name (default: Axiom.Service.v1)
               --skip-axiom       Do not probe the Axiom service
               --help             Print this help
