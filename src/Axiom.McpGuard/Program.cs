@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using Axiom.McpGuard.Core.Enforcement;
 using Axiom.McpGuard.Core.Enforcement.AxiomIpc;
+using Axiom.McpGuard.Core.Pinning;
 using Axiom.McpGuard.Core.Proxy;
 
 namespace Axiom.McpGuard;
@@ -43,6 +44,7 @@ internal static class Program
         var failClosed = true;
         var trustOnFirstUse = false;
         var useAxiomIpc = false;
+        var axiomPipe = IpcPipe.Name;
         var protectedPatterns = new List<string>();
 
         for (var index = 0; index < optionArgs.Length; index++)
@@ -82,6 +84,9 @@ internal static class Program
                     break;
                 case "--axiom-ipc":
                     useAxiomIpc = true;
+                    break;
+                case "--axiom-pipe":
+                    axiomPipe = Next(optionArgs, ref index, option);
                     break;
                 default:
                     Console.Error.WriteLine($"Axiom.McpGuard: unknown option `{option}`.");
@@ -127,9 +132,13 @@ internal static class Program
         try
         {
             IVerdictProvider verdictProvider = useAxiomIpc
-                ? new AxiomIpcVerdictProvider()
+                ? new AxiomIpcVerdictProvider(new AxiomIpcClient(axiomPipe))
                 : new LocalVerdictProvider();
-            var proxy = new McpProxy(options, verdictProvider);
+            var localPin = new LocalPinVerifier(new PinStore(options.PinPath), options.TrustOnFirstUse);
+            IPinVerifier pinVerifier = useAxiomIpc
+                ? new AxiomPinVerifier(new AxiomIpcClient(axiomPipe), localPin)
+                : localPin;
+            var proxy = new McpProxy(options, verdictProvider, pinVerifier);
             return await proxy.RunAsync(cancellation.Token).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or UnauthorizedAccessException)
@@ -176,7 +185,8 @@ internal static class Program
               --fail-closed             Block a tool call when the guard cannot judge it (default)
               --fail-open               Allow a tool call when the guard cannot judge it
               --trust-on-first-use      Approve the observed schema and server identity on first run
-              --axiom-ipc               Ask Axiom's enforcement.evaluate over the local named pipe
+              --axiom-ipc               Ask Axiom's enforcement.evaluate and mcp.verify_pin over the local named pipe
+              --axiom-pipe <name>       Axiom pipe name (default: Axiom.Service.v1)
               --version                 Print the version
               --help                    Print this help
 
