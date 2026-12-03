@@ -9,15 +9,15 @@ namespace Axiom.McpGuard.Core.Inspection;
 /// </summary>
 public sealed partial class SecretDetector
 {
-    private static readonly (string RuleId, string Label, Regex Pattern)[] Patterns =
+    private static readonly (string RuleId, string Label, Regex Pattern, string[] Prefixes)[] Patterns =
     [
-        (RuleIds.AwsKey, "AWS access key", new Regex(@"\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA)[0-9A-Z]{16}\b", RegexOptions.CultureInvariant)),
-        (RuleIds.GitHubToken, "GitHub token", new Regex(@"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,})\b", RegexOptions.CultureInvariant)),
-        (RuleIds.ProviderKey, "provider API key", new Regex(@"\b(?:sk-[A-Za-z0-9]{20,}|sk-ant-[A-Za-z0-9_\-]{20,}|xox[baprs]-[A-Za-z0-9\-]{20,})\b", RegexOptions.CultureInvariant)),
-        (RuleIds.PrivateKey, "private key", new Regex(@"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----", RegexOptions.CultureInvariant)),
-        (RuleIds.Authorization, "authorization header", new Regex(@"\b(?:Bearer|Basic|Digest)\s+[A-Za-z0-9\-._~+/]{8,}=*", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)),
-        (RuleIds.UrlUserInfo, "URL user information", new Regex(@"://[^/\s:@]+:[^/\s@]+@", RegexOptions.CultureInvariant)),
-        (RuleIds.CurlUser, "curl -u credential", new Regex(@"\bcurl\b[^\r\n]*?(?:-u|--user)\s+\S+", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)),
+        (RuleIds.AwsKey, "AWS access key", new Regex(@"\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA)[0-9A-Z]{16}\b", RegexOptions.CultureInvariant), ["AKIA", "ASIA", "AGPA", "AIDA", "AROA", "ANPA", "ANVA"]),
+        (RuleIds.GitHubToken, "GitHub token", new Regex(@"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,})\b", RegexOptions.CultureInvariant), ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]),
+        (RuleIds.ProviderKey, "provider API key", new Regex(@"\b(?:sk-[A-Za-z0-9]{20,}|sk-ant-[A-Za-z0-9_\-]{20,}|xox[baprs]-[A-Za-z0-9\-]{20,})\b", RegexOptions.CultureInvariant), ["sk-", "xox"]),
+        (RuleIds.PrivateKey, "private key", new Regex(@"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----", RegexOptions.CultureInvariant), ["-----BEGIN"]),
+        (RuleIds.Authorization, "authorization header", new Regex(@"\b(?:Bearer|Basic|Digest)\s+[A-Za-z0-9\-._~+/]{8,}=*", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase), ["Bearer", "bearer", "BEARER", "Basic", "basic", "BASIC", "Digest", "digest", "DIGEST"]),
+        (RuleIds.UrlUserInfo, "URL user information", new Regex(@"://[^/\s:@]+:[^/\s@]+@", RegexOptions.CultureInvariant), ["://"]),
+        (RuleIds.CurlUser, "curl -u credential", new Regex(@"\bcurl\b[^\r\n]*?(?:-u|--user)\s+\S+", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase), ["curl", "CURL", "Curl"]),
     ];
 
     private static readonly HashSet<string> PlaceholderFragments = new(StringComparer.OrdinalIgnoreCase)
@@ -34,8 +34,13 @@ public sealed partial class SecretDetector
         }
 
         var findings = new List<Finding>();
-        foreach (var (ruleId, label, pattern) in Patterns)
+        foreach (var (ruleId, label, pattern, prefixes) in Patterns)
         {
+            if (!HasAnyPrefix(text, prefixes))
+            {
+                continue;
+            }
+
             foreach (Match match in pattern.Matches(text))
             {
                 if (IsPlaceholder(match.Value))
@@ -74,13 +79,31 @@ public sealed partial class SecretDetector
         }
 
         var redacted = text;
-        foreach (var (ruleId, _, pattern) in Patterns)
+        foreach (var (ruleId, _, pattern, prefixes) in Patterns)
         {
+            if (!HasAnyPrefix(redacted, prefixes))
+            {
+                continue;
+            }
+
             redacted = pattern.Replace(redacted, match =>
                 IsPlaceholder(match.Value) ? match.Value : $"[REDACTED:{ruleId}]");
         }
 
         return redacted;
+    }
+
+    private static bool HasAnyPrefix(string text, string[] prefixes)
+    {
+        foreach (var prefix in prefixes)
+        {
+            if (text.Contains(prefix, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static bool IsPlaceholder(string value) =>
