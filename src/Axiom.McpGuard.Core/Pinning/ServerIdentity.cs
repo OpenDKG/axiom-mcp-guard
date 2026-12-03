@@ -23,7 +23,8 @@ public sealed record ServerIdentity(
 
 public sealed record ServerPin(
     ServerIdentity Identity,
-    List<ToolPin> Tools);
+    List<ToolPin> Tools,
+    List<ToolPin>? PendingTools = null);
 
 public sealed record PinFile(
     int SchemaVersion,
