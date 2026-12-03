@@ -7,7 +7,7 @@ Date: 2026-12-03.
 | Check | Result |
 |---|---|
 | `dotnet build Axiom.McpGuard.slnx -c Release` | Passed, 0 warnings, 0 errors |
-| `dotnet test tests/Axiom.McpGuard.Tests -c Release` | **33 passed**, 0 failed |
+| `dotnet test tests/Axiom.McpGuard.Tests -c Release` | **35 passed**, 0 failed |
 | NativeAOT publish `-r win-x64` | Passed |
 | NativeAOT binary size | **4.72 MiB** (`Axiom.McpGuard.exe`) |
 | Cold `--version` start (20 runs) | min 15.4 ms, avg **19.5 ms**, max 78.9 ms |
@@ -35,11 +35,22 @@ These are local measurements on the development machine, not a clean-VM release 
 - `tools/call` `task` passes through with a task handle.
 - `tasks/get` result is blocked with `SECRET-AWS`.
 
+## Axiom IPC E2E
+
+`AxiomServiceE2ETests` starts `Axiom.McpGuard.AxiomStub` on a named pipe and proves:
+
+- `mcp.verify_pin` approves all tools except `read_file`;
+- `safe_echo` is allowed;
+- `read_file` is blocked by the service-owned pin (`PIN-CHANGED`);
+- `run_command` with `blocked-target` is blocked by `enforcement.evaluate` (`AXIOM-STUB-BLOCK`).
+
+The stub is contract-faithful, not the production `Axiom.Service`. See `docs/07-axiom-e2e.md`.
+
 ## What is not measured yet
 
 - 1 KiB/512 KiB p99 per-call overhead on a clean Windows 11 VM with Defender enabled.
 - 24-hour soak and memory growth.
-- Axiom named-pipe `enforcement.evaluate` against a real Axiom service (the client and DTOs are implemented; no service in this repo).
+- Axiom production service E2E (the guard-side client, DTOs and stub E2E are implemented).
 - Blackbox signal path (existing Axiom Python bridge vs HTTP verdict route).
 - `subscriptions/listen` long-lived stream behavior with a real modern server.
 - Remote MCP HTTP (out of scope).
