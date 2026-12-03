@@ -38,9 +38,19 @@ jobs:
         shell: pwsh
         run: .\scripts\publish.ps1 -Runtime win-x64
 
+      - name: Check SignPath configuration
+        id: check-signpath
+        env:
+          SP_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SP_ORG: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+        shell: pwsh
+        run: |
+          $configured = (-not [string]::IsNullOrWhiteSpace($env:SP_TOKEN)) -and (-not [string]::IsNullOrWhiteSpace($env:SP_ORG))
+          "configured=$($configured.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
       - name: Submit to SignPath Foundation
         id: signpath
-        if: ${{ !inputs.skip_signing && secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORGANIZATION_ID != '' }}
+        if: ${{ !inputs.skip_signing && steps.check-signpath.outputs.configured == 'true' }}
         uses: signpath/github-action-submit-signing-request@v2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
