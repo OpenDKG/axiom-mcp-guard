@@ -73,6 +73,8 @@ Building a parallel Rust guard-core would duplicate the guard, lose per-agent co
   - Every MCP decision therefore gets the existing `EnforcementReceiptV1` chain and the same policy engine.
 - Additive fields are backward-compatible; the service advertises `mcp.verify_pin` and `McpContext` through capabilities. If the service is older, the proxy falls back to local pinning/verdicts and reports `DEGRADED`.
 
+**Implementation status (2026-12-03):** the guard-side `mcp.verify_pin` client and `McpContext` are implemented; `AxiomServiceE2ETests` proves both commands against a contract-faithful named-pipe stub. The production `Axiom.Service` still needs the `mcp.verify_pin` command.
+
 ## 3. Product shape
 
 - Axiom-internal v0.1: `Axiom.McpGuard.exe` (NativeAOT), integration in the Axiom repo or this component repo first.
