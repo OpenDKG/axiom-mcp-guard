@@ -27,16 +27,6 @@ public sealed class ArgumentInspector(
         "command", "cmd", "script", "shell", "commandline", "command_line", "powershell",
     };
 
-    private static readonly HashSet<string> UrlKeys = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "url", "uri", "endpoint", "host", "domain", "baseurl", "base_url",
-    };
-
-    private static readonly HashSet<string> ContentKeys = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "content", "text", "body", "data", "patch", "diff", "new_string", "old_string",
-    };
-
     private readonly PathCanonicalizer _paths = paths ?? new PathCanonicalizer();
     private readonly SecretDetector _secrets = secrets ?? new SecretDetector();
     private readonly ShellRiskDetector _shell = shell ?? new ShellRiskDetector();
@@ -115,16 +105,6 @@ public sealed class ArgumentInspector(
         if (CommandKeys.Contains(normalizedKey))
         {
             Add(state, _shell.Inspect(value));
-        }
-
-        if (UrlKeys.Contains(normalizedKey) && ShellRiskDetector.ContainsMetadataEndpoint(value))
-        {
-            state.Add(new Finding(
-                RuleIds.MetadataEndpoint,
-                FindingAction.Block,
-                FindingSeverity.Critical,
-                "cloud metadata endpoint",
-                "The tool argument names a cloud metadata endpoint."));
         }
 
         // Scan every string once for secrets and metadata endpoints, even when the key is not

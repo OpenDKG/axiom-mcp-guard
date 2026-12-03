@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+using System.Buffers;
 using System.Text.RegularExpressions;
 
 namespace Axiom.McpGuard.Core.Inspection;
@@ -20,6 +21,14 @@ public sealed class ShellRiskDetector
         (RuleIds.MetadataEndpoint, "cloud metadata endpoint", new Regex(@"\b(?:169\.254\.169\.254|fd00:ec2::254|100\.100\.100\.200|metadata\.google\.internal)\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)),
         (RuleIds.DestructiveShell, "reverse shell shape", new Regex(@"\b(?:nc|ncat|netcat)\b[^\r\n]*\s-e\s+", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)),
     ];
+
+    private static readonly Regex MetadataEndpointPattern = new(
+        @"\b(?:169\.254\.169\.254|fd00:ec2::254|100\.100\.100\.200|metadata\.google\.internal)\b",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    private static readonly SearchValues<string> MetadataHints = SearchValues.Create(
+        ["169.254", "fd00:ec2", "100.100.100.200", "metadata.google.internal"],
+        StringComparison.OrdinalIgnoreCase);
 
     public InspectionResult Inspect(string command)
     {
@@ -46,5 +55,5 @@ public sealed class ShellRiskDetector
     }
 
     public static bool ContainsMetadataEndpoint(string value) =>
-        Patterns.First(pattern => pattern.RuleId == RuleIds.MetadataEndpoint).Pattern.IsMatch(value);
+        value.AsSpan().ContainsAny(MetadataHints) && MetadataEndpointPattern.IsMatch(value);
 }
