@@ -173,6 +173,49 @@ public sealed class SecretDetectorTests
         Assert.True(result.HasBlock);
         Assert.Contains(result.Findings, finding => finding.RuleId == RuleIds.SeedPhrase);
     }
+
+    [Fact]
+    public void DetectsAuthorizationHeaderInMixedCase()
+    {
+        var result = _detector.Inspect("Authorization: BeArEr abcdefgh1234");
+
+        Assert.True(result.HasBlock);
+        Assert.Contains(result.Findings, finding => finding.RuleId == RuleIds.Authorization);
+    }
+
+    [Fact]
+    public void UppercaseWordInSeedShapeIsNotASeedPhrase()
+    {
+        var result = _detector.Inspect("Abandon ability able about above absent absorb abstract absurd abuse access accident");
+
+        Assert.DoesNotContain(result.Findings, finding => finding.RuleId == RuleIds.SeedPhrase);
+    }
+
+    [Fact]
+    public void TooManyWordsAreNotASeedPhrase()
+    {
+        var words = new[]
+        {
+            "abandon", "ability", "able", "about", "above", "absent", "absorb", "abstract",
+            "absurd", "abuse", "access", "accident", "acoustic", "across", "action", "actor",
+            "adapt", "add", "address", "adjust", "admit", "adult", "advance", "advice", "affair",
+        };
+
+        var result = _detector.Inspect(string.Join(' ', words));
+
+        Assert.DoesNotContain(result.Findings, finding => finding.RuleId == RuleIds.SeedPhrase);
+    }
+
+    [Fact]
+    public void LargePlainTextHasNoSecret()
+    {
+        var text = new string('a', 512 * 1024);
+
+        var result = _detector.Inspect(text);
+
+        Assert.False(result.HasBlock);
+        Assert.Same(text, _detector.Redact(text));
+    }
 }
 
 public sealed class ToolDefinitionHasherTests
