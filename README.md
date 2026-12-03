@@ -4,7 +4,7 @@
 
 > Status: **Phase 0 spike complete on Windows x64**. This repository is a private engineering spike. It is not a released product, not audited, and not a substitute for Axiom's existing agent guard or Agent Blackbox.
 >
-> Measured locally: NativeAOT binary **4.72 MiB**, cold `--version` start **~19.5 ms avg**, proxy RSS **~8 MiB**, **33 tests passing**. See `docs/05-phase0-results.md`. The pin store and verdicts are still local; the Axiom service integration (`mcp.verify_pin` + `McpContext`) is the next milestone.
+> Measured locally: NativeAOT binary **4.72 MiB**, cold `--version` start **~19.5 ms avg**, proxy RSS **~8 MiB**, **35 tests passing**. See `docs/05-phase0-results.md`. The guard now calls `mcp.verify_pin` and `enforcement.evaluate` over the Axiom named pipe; the production Axiom service still needs the `mcp.verify_pin` command.
 
 ## What this is
 
@@ -43,10 +43,11 @@ It does **not** replace Axiom, Agent Blackbox, or Axiom's agent hooks. It covers
 
 ## Current limitations
 
-- The pin store is a local JSON file in this spike; the service-owned `mcp.verify_pin` store is the next step.
+- `mcp.verify_pin` is implemented guard-side and against a contract-faithful Axiom stub; the production `Axiom.Service` still needs the command. Without `--axiom-ipc`, the pin store is a local JSON file.
 - Per-user installation is **advisory**: a same-user agent can replace the shim or edit its MCP config. Protected mode requires a machine-wide install and service fingerprints; see `docs/02-threat-model.md`.
 - `subscriptions/listen` is handled for pin invalidation, but a real long-lived stream needs an integration test with a modern server.
 - Task result inspection is implemented for `tasks/get`/`tasks/update`; a task handle that is never polled is passed through.
+- The Axiom E2E uses `Axiom.McpGuard.AxiomStub`, not the production service; see `docs/07-axiom-e2e.md`.
 - No remote MCP HTTP proxy; no OAuth; no OS sandbox.
 
 ## Build
