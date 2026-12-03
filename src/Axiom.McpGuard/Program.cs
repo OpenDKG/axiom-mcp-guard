@@ -34,6 +34,11 @@ internal static class Program
             return await DoctorCommand.RunAsync(args[1..]).ConfigureAwait(false);
         }
 
+        if (args.Length > 0 && string.Equals(args[0], "benchmark", StringComparison.Ordinal))
+        {
+            return BenchmarkCommand.Run(args[1..]);
+        }
+
         var separator = Array.IndexOf(args, "--");
         if (separator < 0 || separator == args.Length - 1)
         {
