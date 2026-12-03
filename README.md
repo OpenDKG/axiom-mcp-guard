@@ -91,6 +91,15 @@ Axiom.McpGuard benchmark --case large --size 1024 --iterations 10000
 
 See `docs/10-benchmarks.md`.
 
+Install per-user (advisory) or machine-wide (protected):
+
+```powershell
+.\scripts\publish.ps1
+.\scripts\install.ps1
+```
+
+See `docs/11-install.md`.
+
 ## Repository layout
 
 | Path | Purpose |
