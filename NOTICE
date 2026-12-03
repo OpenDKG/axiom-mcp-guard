@@ -1,0 +1,24 @@
+Axiom MCP Guard
+Copyright (C) 2026 The Axiom contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with
+this program. If not, see <https://www.gnu.org/licenses/>.
+
+Portions of the local IPC protocol and enforcement DTO shapes are derived from
+OpenDKG/Axiom <https://github.com/OpenDKG/Axiom>, which is licensed under the
+GNU GPL v3.0 or later. The original SPDX notices are preserved in the derived
+source files.
+
+Agent Blackbox is a separate project by Umanitek
+<https://github.com/umanitek/agent-blackbox>. This project is not affiliated
+with or endorsed by Umanitek. Any compatibility is limited to documented local
+interfaces and is validated against a pinned version.
