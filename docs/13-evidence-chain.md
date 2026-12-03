@@ -15,8 +15,9 @@ Axiom.McpGuard --server-id project-tracker `
 ```
 
 The sidecar is `agent-evidence.jsonl.chain.jsonl`; the key is `agent-evidence.jsonl.key` unless
-`--evidence-key <path>` is given. The key is 32 random bytes. On Unix it is created `0600`; on
-Windows it inherits the user's ACL.
+`--evidence-key <path>` is given. The key is 32 random bytes. On Windows it is protected with DPAPI
+(`CurrentUser` scope, stored in a versioned `DPAPI1` envelope; legacy raw 32-byte keys are migrated
+in place atomically). On Unix it is created atomically with `0600` permissions.
 
 ## Verify
 
@@ -39,8 +40,9 @@ line returns 1 and names the first bad line.
 
 ## Limits
 
-- A same-user attacker can read the key file; this is detection, not a hardware-backed guarantee.
-  Moving the key to DPAPI/Keychain/Secret Service is a follow-up.
+- On Windows, the key is protected with DPAPI `CurrentUser` scope (no raw key on disk), though a
+  same-user process can still call `CryptUnprotectData`; this is tamper-evidence, not a
+  hardware-backed guarantee. Keychain/Secret Service on macOS/Linux remains a follow-up.
 - With the chain enabled, the evidence file is not rotated (rotation would break the one-to-one
   evidence/chain pairing). Archive both files together.
 - The chain covers the evidence JSON line, not the MCP tool arguments or results (those are never

@@ -34,3 +34,15 @@ Axiom.McpGuard doctor --pin <pin> --config <client-config> --expect Axiom.McpGua
 ```
 
 `doctor` flags a config where the wrapper was removed.
+
+## Direct real-server smoke (2026-12-03, commit `d8eaf93`)
+
+Verified `dist/Axiom.McpGuard.exe` directly in front of `@modelcontextprotocol/server-filesystem`
+via `scripts/real-mcp-smoke.ps1`:
+
+- `tools/list`: discovered all 16 real tools (`read_file`, `write_file`, `edit_file`, etc.).
+- Safe `read_file` inside workspace: **PASS** (returned file content).
+- Protected `read_file` targeting `~/.ssh/id_rsa`: **PASS** (blocked with `-32001` / `PATH-001`).
+
+GUI/CLI host installs (`Cursor`, `Claude Code`, `Codex`, `OpenCode`) are not installed on this
+workstation and remain to be verified on a machine with those clients present.

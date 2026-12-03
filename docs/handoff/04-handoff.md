@@ -4,13 +4,13 @@ Last updated: 2026-12-03
 
 | Item | Value |
 |---|---|
-| Repository | `https://github.com/a-51-50/axiom-mcp-guard` (private) |
+| Repositories | `https://github.com/a-51-50/axiom-mcp-guard` (private) & `https://github.com/OpenDKG/axiom-mcp-guard` (private) |
 | Branch | `main` |
-| Last code/docs commit before this handoff | `1c85496` |
-| Status | Phase 0 Lite implementation complete; release evidence and Axiom integration pending |
-| Tests | 83 passed, 0 failed |
-| NativeAOT binary | 4.98 MiB |
-| Working tree | clean before this document was added |
+| Last hardening commit | `d8eaf93` |
+| Status | Phase 0 Lite + security hardening + Windows DPAPI complete; 24h soak, client installs, signing cert, and Axiom port pending |
+| Tests | 138 passed, 0 failed |
+| NativeAOT binary | 5.17 MiB |
+| Working tree | clean |
 
 This is a connector-only repository. It does not contain OpenDKG/Axiom source. Do not modify
 OpenDKG/Axiom without explicit approval from the repository owner.
@@ -250,30 +250,19 @@ Acceptance:
 
 Do not start this task without the owner's explicit permission.
 
-### 5. DPAPI / OS key store for the evidence chain
+### 5. DPAPI / OS key store for the evidence chain (DONE on Windows — `7aac7cd`)
 
-Goal: stop keeping the HMAC key as a raw 32-byte file on Windows.
+Completed for Windows:
 
-Current state:
-
-- `src/Axiom.McpGuard.Core/Audit/EvidenceChain.cs` contains `EvidenceKeyStore.LoadOrCreate`;
-- the key is a raw 32-byte file; on Unix it is chmod 0600, on Windows it inherits the user's ACL;
-- `--evidence-key <path>` selects the file.
-
-Suggested implementation:
-
-- on Windows, wrap the key with DPAPI `CurrentUser` scope and store a versioned envelope
-  (`DPAPI1` + protected blob);
-- keep a migration path for an existing raw key: read it, protect it, replace the file atomically;
-- keep the non-Windows file-mode fallback;
-- add tests for create/load, tamper, wrong format and `evidence verify`;
-- update `docs/13-evidence-chain.md` and `docs/14-release-checklist.md`.
-
-Acceptance:
-
-- no raw HMAC key remains on disk after migration;
-- existing chains still verify;
-- NativeAOT publish and tests pass.
+- `src/Axiom.McpGuard.Core/Audit/EvidenceChain.cs` wraps the 32-byte HMAC key with Win32 DPAPI
+  (`CurrentUser` scope, `DPAPI1` envelope via `crypt32.dll` P/Invoke, zero extra NuGet packages),
+  migrates legacy raw 32-byte keys atomically in place, and rejects tampered blobs with
+  `InvalidDataException`.
+- `EvidenceWriter` synchronizes cross-process writes via a named `Mutex` and performs atomic
+  rotation; `EvidenceChain.Verify` uses `FixedTimeEquals`.
+- Verified end-to-end with `scripts/soak.ps1 -Seconds 20 -IntervalSeconds 5 -EvidenceChain`
+  (`Evidence chain: OK (9 entries)`) and 6 new tests in `EvidenceHardeningTests.cs`.
+- macOS Keychain / Linux Secret Service remain optional non-Windows follow-ups.
 
 ### 6. Real modern MCP server (`subscriptions/listen`)
 
@@ -321,12 +310,13 @@ release decision.
 
 ## Known tooling gaps
 
-- `verify.ps1` republishes over `dist/`; it cannot currently validate an already-signed executable.
-- `soak.ps1` assumes a .NET runtime for the mock server and does not enable the evidence chain.
+- Resolved in `d8eaf93`: `verify.ps1 -SkipPublish`, `release.ps1 -SkipPublish`, `soak.ps1` async
+  stderr draining + `-ServerCommand`/`-ServerArguments` + `-EvidenceChain`, and `sign.ps1`
+  `https://` timestamp + automatic `SHA256SUMS.txt`/`release.json` refresh.
 - The clean VM does not have the .NET SDK; build on the host and copy the published executable.
-- CI is red for infrastructure reasons; local verification is the current gate.
-- `release.ps1` requires a clean tree and does not sign.
-- `sign.ps1` needs a certificate thumbprint and Windows SDK `signtool.exe`.
+- CI is red for infrastructure/billing reasons; local verification is the current gate.
+- `sign.ps1` needs a certificate thumbprint and Windows SDK `signtool.exe` (neither is currently
+  installed on this workstation).
 
 ## Current workstation notes
 

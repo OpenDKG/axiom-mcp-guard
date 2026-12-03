@@ -60,7 +60,8 @@ verifies.
 ## 5. Known gaps before calling it production
 
 - Per-user install is advisory; a same-user agent can replace the binary or edit the MCP config.
-- The HMAC key is a local file, not yet in DPAPI/Keychain/Secret Service.
+- On Windows, the HMAC key is protected with DPAPI (`DPAPI1` envelope); macOS Keychain / Linux Secret Service remain follow-ups.
+- No Authenticode code-signing certificate or `signtool.exe` is installed on the current workstation (release signing blocker).
 - Remote MCP HTTP/OAuth is out of scope.
 - The signed external ruleset updater is out of scope; baseline rules ship with the binary.
 - Axiom `mcp.verify_pin` is not yet in `Axiom.Service`; the guard-side client and stub E2E exist.
