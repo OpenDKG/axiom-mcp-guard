@@ -1,0 +1,37 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet restore Axiom.McpGuard.slnx
+      - run: dotnet build Axiom.McpGuard.slnx -c Release --no-restore
+      - run: dotnet test tests/Axiom.McpGuard.Tests/Axiom.McpGuard.Tests.csproj -c Release --no-build --logger "trx;LogFileName=test.trx"
+
+  nativeaot:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet publish src/Axiom.McpGuard/Axiom.McpGuard.csproj -c Release -r win-x64 -p:PublishAot=true --nologo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axiom-mcpguard-win-x64
+          path: src/Axiom.McpGuard/bin/Release/net10.0/win-x64/publish/Axiom.McpGuard.exe
