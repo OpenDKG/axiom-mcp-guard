@@ -34,6 +34,7 @@ public sealed record ToolCallContext(
     string ArgumentsHash,
     string SchemaHash,
     string ExecutablePath,
+    string ServerExecutableHash,
     string ProtocolEra,
     string SessionId,
     JsonElement Arguments,

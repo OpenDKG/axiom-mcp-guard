@@ -28,6 +28,7 @@ public sealed class McpProxy
     private readonly MrtrInspector _mrtr;
     private readonly TaskInspector _tasks;
     private readonly McpEraDetector _era = new();
+    private readonly string _serverExecutableHash;
     private readonly ConcurrentDictionary<string, PendingCall> _pending = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ToolDefinition> _toolDefinitions = new(StringComparer.Ordinal);
     private PinEvaluation? _lastPinEvaluation;
@@ -44,6 +45,9 @@ public sealed class McpProxy
         _results = new ResultInspector();
         _mrtr = new MrtrInspector(_arguments);
         _tasks = new TaskInspector(_results, _mrtr);
+        _serverExecutableHash = File.Exists(options.ExecutablePath)
+            ? Hashing.Sha256File(options.ExecutablePath)
+            : Hashing.Sha256Hex(options.ExecutablePath);
     }
 
     public async Task<int> RunAsync(CancellationToken cancellationToken = default)
@@ -168,6 +172,7 @@ public sealed class McpProxy
             ToolDefinitionHasher.HashArguments(arguments),
             schemaHash,
             _options.ExecutablePath,
+            _serverExecutableHash,
             _era.Era.ToString().ToLowerInvariant(),
             _options.SessionId,
             arguments,
