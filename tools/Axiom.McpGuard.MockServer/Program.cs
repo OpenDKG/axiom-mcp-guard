@@ -75,6 +75,12 @@ internal static class Program
                 {
                     await framer.WriteLineAsync(response).ConfigureAwait(false);
                 }
+
+                if (method == "subscriptions/listen")
+                {
+                    await framer.WriteLineAsync(
+                        """{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":{},"_meta":{"io.modelcontextprotocol/subscriptionId":"sub-1"}}""").ConfigureAwait(false);
+                }
             }
         }
     }
