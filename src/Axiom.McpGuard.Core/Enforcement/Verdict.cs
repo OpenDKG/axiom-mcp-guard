@@ -36,6 +36,7 @@ public sealed record ToolCallContext(
     string ExecutablePath,
     string ServerExecutableHash,
     string ProtocolEra,
+    int PinRevision,
     string SessionId,
     JsonElement Arguments,
     InspectionResult Inspection,

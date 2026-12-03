@@ -84,6 +84,7 @@ public sealed class AxiomIpcClientTests
             "server.exe",
             "exe",
             "legacy",
+            1,
             string.Empty,
             System.Text.Json.JsonDocument.Parse("{}").RootElement.Clone(),
             Axiom.McpGuard.Core.Inspection.InspectionResult.Empty,

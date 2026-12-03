@@ -47,7 +47,7 @@ public sealed class AxiomIpcVerdictProvider(
                 ArgumentsHash = context.ArgumentsHash,
                 ServerExecutableHash = context.ServerExecutableHash,
                 ProtocolEra = context.ProtocolEra,
-                PinRevision = 0,
+                PinRevision = context.PinRevision,
             },
         };
 
