@@ -157,7 +157,7 @@ See `docs/17-release-artifacts.md`.
 | `tools/Axiom.McpGuard.MockServer` | Legacy/modern MCP mock server for tests |
 | `tests/Axiom.McpGuard.Tests` | Unit and integration tests |
 | `docs/` | Plan, architecture, threat model, MCP conformance, ADRs |
-| `docs/handoff/` | Historical handoffs 01–03 for context |
+| `docs/handoff/` | Implementation handoffs; `04-handoff.md` is the current one |
 
 ## License
 
