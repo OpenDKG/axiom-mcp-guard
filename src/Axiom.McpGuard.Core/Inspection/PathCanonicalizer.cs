@@ -243,7 +243,7 @@ public sealed partial class PathCanonicalizer
     {
         if (!exists)
         {
-            return "path does not exist yet; matching used the nearest existing ancestor";
+            return null;
         }
 
         if (display.Contains(':', StringComparison.Ordinal) &&
