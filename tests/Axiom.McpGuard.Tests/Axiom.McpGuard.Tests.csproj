@@ -22,6 +22,7 @@
     <ProjectReference Include="..\..\src\Axiom.McpGuard.Core\Axiom.McpGuard.Core.csproj" />
     <ProjectReference Include="..\..\tools\Axiom.McpGuard.MockServer\Axiom.McpGuard.MockServer.csproj" />
     <ProjectReference Include="..\..\src\Axiom.McpGuard\Axiom.McpGuard.csproj" />
+    <ProjectReference Include="..\..\tools\Axiom.McpGuard.AxiomStub\Axiom.McpGuard.AxiomStub.csproj" />
   </ItemGroup>
 
 </Project>
