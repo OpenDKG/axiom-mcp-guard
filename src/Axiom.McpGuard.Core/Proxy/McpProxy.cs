@@ -44,7 +44,16 @@ public sealed class McpProxy
         _verdictProvider = verdictProvider ?? new AxiomIpcVerdictProvider();
         _pinVerifier = pinVerifier
             ?? new LocalPinVerifier(new PinStore(options.PinPath), options.TrustOnFirstUse);
-        _evidence = new EvidenceWriter(options.EvidencePath);
+        if (options.EvidenceChainPath is null)
+        {
+            _evidence = new EvidenceWriter(options.EvidencePath);
+        }
+        else
+        {
+            var keyPath = options.EvidenceKeyPath ?? options.EvidencePath + ".key";
+            var key = EvidenceKeyStore.LoadOrCreate(keyPath);
+            _evidence = new EvidenceWriter(options.EvidencePath, options.EvidenceChainPath, key);
+        }
         _paths = new PathCanonicalizer(options.ProtectedPatterns);
         _arguments = new ArgumentInspector(_paths);
         _results = new ResultInspector();

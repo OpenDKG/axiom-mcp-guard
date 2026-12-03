@@ -76,13 +76,37 @@ public sealed record EvidenceEvent
 /// Append-only JSONL evidence in the same shape as Axiom's agent-evidence.jsonl. It never writes
 /// raw arguments; callers pass rule IDs, hashes and redacted summaries only.
 /// </summary>
-public sealed class EvidenceWriter(string path, long maxBytes = 2_000_000)
+public sealed class EvidenceWriter
 {
-    private readonly string _path = System.IO.Path.GetFullPath(path);
-    private readonly long _maxBytes = maxBytes;
+    private readonly string _path;
+    private readonly string? _chainPath;
+    private readonly byte[]? _hmacKey;
+    private readonly long _maxBytes;
     private readonly object _gate = new();
+    private string _lastHash;
+
+    public EvidenceWriter(string path, long maxBytes = 2_000_000)
+        : this(path, chainPath: null, hmacKey: null, maxBytes)
+    {
+    }
+
+    public EvidenceWriter(string path, string? chainPath, byte[]? hmacKey, long maxBytes = 2_000_000)
+    {
+        _path = System.IO.Path.GetFullPath(path);
+        _chainPath = string.IsNullOrWhiteSpace(chainPath) ? null : System.IO.Path.GetFullPath(chainPath);
+        _hmacKey = hmacKey;
+        _maxBytes = maxBytes;
+        if (_chainPath is not null && _hmacKey is null)
+        {
+            throw new ArgumentException("A chain path requires an HMAC key.", nameof(hmacKey));
+        }
+
+        _lastHash = _chainPath is null ? EvidenceChain.Genesis : EvidenceChain.LoadLastHash(_chainPath);
+    }
 
     public string Path => _path;
+
+    public string? ChainPath => _chainPath;
 
     public void Write(EvidenceEvent evidence)
     {
@@ -98,11 +122,41 @@ public sealed class EvidenceWriter(string path, long maxBytes = 2_000_000)
             RotateIfNeeded();
             var json = JsonSerializer.Serialize(evidence, EvidenceJsonContext.Default.EvidenceEvent);
             File.AppendAllText(_path, json + Environment.NewLine);
+
+            if (_chainPath is null || _hmacKey is null)
+            {
+                return;
+            }
+
+            var chainDirectory = System.IO.Path.GetDirectoryName(_chainPath);
+            if (!string.IsNullOrWhiteSpace(chainDirectory))
+            {
+                Directory.CreateDirectory(chainDirectory);
+            }
+
+            var eventHash = EvidenceChain.HashEvent(json);
+            var entry = new EvidenceChainEntry
+            {
+                TimestampUtc = evidence.TimestampUtc,
+                EventSha256 = eventHash,
+                PrevHash = _lastHash,
+                EntryHash = EvidenceChain.Compute(_hmacKey, _lastHash, eventHash),
+            };
+            var chainJson = JsonSerializer.Serialize(entry, EvidenceChainJsonContext.Default.EvidenceChainEntry);
+            File.AppendAllText(_chainPath, chainJson + Environment.NewLine);
+            _lastHash = entry.EntryHash;
         }
     }
 
     private void RotateIfNeeded()
     {
+        // Rotation would break the one-to-one evidence/chain pairing; keep the file when the chain
+        // is enabled and let an external retention job archive both files together.
+        if (_chainPath is not null)
+        {
+            return;
+        }
+
         if (!File.Exists(_path) || new FileInfo(_path).Length <= _maxBytes)
         {
             return;

@@ -21,6 +21,10 @@ public sealed record ProxyOptions
 
     public bool TrustOnFirstUse { get; init; }
 
+    public string? EvidenceChainPath { get; init; }
+
+    public string? EvidenceKeyPath { get; init; }
+
     public IReadOnlyList<string> ProtectedPatterns { get; init; } = [];
 
     public string SessionId { get; init; } = string.Empty;
