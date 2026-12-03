@@ -122,7 +122,13 @@ Install per-user (advisory) or machine-wide (protected):
 .\scripts\install.ps1
 ```
 
-See `docs/11-install.md`.
+See `docs/11-install.md`. Build release metadata (checksums, manifest, SBOM):
+
+```powershell
+.\scripts\release.ps1
+```
+
+See `docs/17-release-artifacts.md`.
 
 ## Repository layout
 

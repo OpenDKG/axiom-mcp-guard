@@ -13,6 +13,7 @@ It checks:
 - the MCP server executable still matches the pinned SHA-256;
 - the evidence path is writable (or its directory exists for first-event creation);
 - an MCP client config file still references the guard wrapper (`--config`, `--expect`);
+- the HMAC evidence chain (`--chain`, `--chain-key`);
 - pending tools that still need approval;
 - optionally, whether a local Axiom service is reachable and advertises
   `mcp.verify_pin` + `enforcement.evaluate`.
@@ -46,6 +47,8 @@ server executable) should be fixed before relying on the guard.
 | `--evidence <path>` | Evidence JSONL path to check |
 | `--config <path>` | MCP client config file to inspect |
 | `--expect <text>` | Wrapper text expected in `--config` (default `Axiom.McpGuard`) |
+| `--chain <path>` | Verify the evidence chain sidecar |
+| `--chain-key <path>` | HMAC key for `--chain` (default `<evidence>.key`) |
 | `--axiom-pipe <name>` | Axiom pipe name (default `Axiom.Service.v1`) |
 | `--skip-axiom` | Do not probe the Axiom service |
 | `--help` | Usage |
