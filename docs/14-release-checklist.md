@@ -26,7 +26,13 @@ The script runs build, tests, NativeAOT publish, 1 KiB/512 KiB benchmarks and a 
 | Codex | filesystem MCP server | `/hooks` is unrelated; MCP wrapper still works |
 | OpenCode / OpenChamber | filesystem MCP server | wrapper startup, safe call, blocked call |
 
-Check:
+First smoke each server directly through the guard:
+
+```powershell
+.\scripts\real-mcp-smoke.ps1 -ServerCommand '<server.exe>' -ServerArguments '<args>' -Tool '<tool>' -ArgumentsJson '<json>'
+```
+
+Then check:
 
 - the client starts the wrapper, not the raw server;
 - `tools/list` shows the tools;

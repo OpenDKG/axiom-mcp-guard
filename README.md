@@ -107,6 +107,14 @@ See `docs/12-soak.md`. Run the reproducible local verification gate:
 
 See `docs/14-release-checklist.md` and the local report in `docs/15-verification-local.md`.
 
+Smoke a real MCP stdio server through the guard:
+
+```powershell
+.\scripts\real-mcp-smoke.ps1 -ServerCommand 'C:\Tools\my-server.exe' -ServerArguments '--stdio'
+```
+
+See `docs/16-real-mcp-smoke.md`.
+
 Install per-user (advisory) or machine-wide (protected):
 
 ```powershell
