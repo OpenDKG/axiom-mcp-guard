@@ -242,6 +242,36 @@ public sealed class PinStoreTests : IDisposable
         Assert.True(evaluation.ServerIdentityChanged);
     }
 
+    [Fact]
+    public void ChangedToolIsRecordedAsPendingAndCanBeApproved()
+    {
+        var store = new PinStore(Path.Combine(_root, "pin.json"));
+        store.EvaluateAndUpdate(Identity(), [new ToolDefinition("read_file", "hash-1")], approveAll: true);
+
+        store.EvaluateAndUpdate(Identity(), [new ToolDefinition("read_file", "hash-2")], approveAll: false);
+
+        var pending = store.ListPending();
+        Assert.Contains(pending, pin => pin.Name == "read_file" && pin.DefinitionSha256 == "hash-2");
+        Assert.True(store.IsApproved("read_file", "hash-1"));
+        Assert.False(store.IsApproved("read_file", "hash-2"));
+
+        var approved = store.ApprovePending("read_file");
+
+        Assert.Equal("hash-2", approved.DefinitionSha256);
+        Assert.True(store.IsApproved("read_file", "hash-2"));
+        Assert.Empty(store.ListPending());
+    }
+
+    [Fact]
+    public void InitialUnapprovedToolsArePending()
+    {
+        var store = new PinStore(Path.Combine(_root, "pin.json"));
+        var evaluation = store.EvaluateAndUpdate(Identity(), [new ToolDefinition("read_file", "hash-1")], approveAll: false);
+
+        Assert.True(evaluation.HasUnapproved);
+        Assert.Contains(store.ListPending(), pin => pin.Name == "read_file" && pin.DefinitionSha256 == "hash-1");
+    }
+
     private ServerIdentity Identity() => new(
         "mock",
         "server.exe",
