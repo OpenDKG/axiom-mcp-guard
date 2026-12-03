@@ -30,7 +30,9 @@ public sealed class McpProxy
     private readonly McpEraDetector _era = new();
     private readonly string _serverExecutableHash;
     private readonly ConcurrentDictionary<string, PendingCall> _pending = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, ToolDefinition> _toolDefinitions = new(StringComparer.Ordinal);
+    private readonly object _pinGate = new();
+    private readonly List<ToolDefinition> _accumulatedTools = [];
+    private Dictionary<string, ToolDefinition> _toolDefinitions = new(StringComparer.Ordinal);
     private PinEvaluation? _lastPinEvaluation;
     private bool _pinDirty;
     private int _pinRevision;
@@ -72,9 +74,9 @@ public sealed class McpProxy
             _options.Arguments,
             _options.Cwd);
 
-        var client = new JsonRpcFramer(Console.OpenStandardInput(), Console.OpenStandardOutput());
-        var serverReader = new JsonRpcFramer(child.StandardOutput, Stream.Null);
-        var serverWriter = new JsonRpcFramer(Stream.Null, child.StandardInput);
+        using var client = new JsonRpcFramer(Console.OpenStandardInput(), Console.OpenStandardOutput());
+        using var serverReader = new JsonRpcFramer(child.StandardOutput, Stream.Null);
+        using var serverWriter = new JsonRpcFramer(Stream.Null, child.StandardInput);
 
         Console.Error.WriteLine(
             $"Axiom MCP Guard: server={_options.ServerId} mode={(_options.AuditOnly ? "audit" : "enforce")} " +
@@ -85,14 +87,25 @@ public sealed class McpProxy
         var stderrTask = PumpStderrAsync(child, linked.Token);
 
         var first = await Task.WhenAny(clientTask, serverTask).ConfigureAwait(false);
+        child.CloseInput();
         linked.Cancel();
 
         await IgnoreCancellationAsync(first).ConfigureAwait(false);
-        await IgnoreCancellationAsync(clientTask).ConfigureAwait(false);
-        await IgnoreCancellationAsync(serverTask).ConfigureAwait(false);
-        await IgnoreCancellationAsync(stderrTask).ConfigureAwait(false);
+        var allTasks = Task.WhenAll(
+            IgnoreCancellationAsync(clientTask),
+            IgnoreCancellationAsync(serverTask),
+            IgnoreCancellationAsync(stderrTask));
+        var completed = await Task.WhenAny(allTasks, Task.Delay(TimeSpan.FromSeconds(2), CancellationToken.None)).ConfigureAwait(false);
+        if (completed != allTasks)
+        {
+            child.TryKillTree();
+            await Task.WhenAny(allTasks, Task.Delay(TimeSpan.FromSeconds(1), CancellationToken.None)).ConfigureAwait(false);
+        }
+        else if (!child.HasExited)
+        {
+            child.TryKillTree();
+        }
 
-        child.CloseInput();
         return child.HasExited ? child.ExitCode : 0;
     }
 
@@ -137,11 +150,34 @@ public sealed class McpProxy
             using (document)
             {
                 var root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                {
+                    await client.WriteLineAsync(
+                        JsonRpcMessage.CreateErrorResponse(
+                            null,
+                            -32600,
+                            "Invalid Request: JSON-RPC batches and non-object frames are not supported."),
+                        cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                var canonicalId = JsonRpcMessage.GetCanonicalId(root);
+                if (canonicalId is not null && _pending.ContainsKey(canonicalId))
+                {
+                    await client.WriteLineAsync(
+                        JsonRpcMessage.CreateErrorResponse(
+                            JsonRpcMessage.GetIdRaw(root),
+                            -32600,
+                            "Invalid Request: duplicate in-flight JSON-RPC request id."),
+                        cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
                 _era.ObserveClient(root);
                 var method = JsonRpcMessage.GetMethod(root);
                 if (string.Equals(method, McpMethods.ToolsCall, StringComparison.Ordinal))
                 {
-                    var allow = await InspectToolCallAsync(root, line, client, cancellationToken).ConfigureAwait(false);
+                    var allow = await InspectToolCallAsync(root, canonicalId, client, cancellationToken).ConfigureAwait(false);
                     if (!allow)
                     {
                         continue;
@@ -154,17 +190,28 @@ public sealed class McpProxy
                     {
                         continue;
                     }
+
+                    if (canonicalId is not null)
+                    {
+                        _pending.TryAdd(canonicalId, new PendingCall(McpMethods.TasksUpdate, "tasks/update", Stopwatch.GetTimestamp()));
+                    }
                 }
-                else if (JsonRpcMessage.GetIdRaw(root) is { } id &&
+                else if (canonicalId is not null &&
                          method is McpMethods.ToolsList or McpMethods.ResourcesRead or McpMethods.PromptsGet
-                             or McpMethods.TasksGet or McpMethods.TasksUpdate or McpMethods.SubscriptionsListen)
+                             or McpMethods.TasksGet or McpMethods.SubscriptionsListen)
                 {
-                    _pending[id] = new PendingCall(method ?? string.Empty, GetToolName(root), Stopwatch.GetTimestamp());
+                    _pending.TryAdd(
+                        canonicalId,
+                        new PendingCall(
+                            method ?? string.Empty,
+                            GetToolName(root),
+                            Stopwatch.GetTimestamp(),
+                            HasCursor(root)));
                 }
-                else if (JsonRpcMessage.GetIdRaw(root) is { } notificationId &&
+                else if (canonicalId is not null &&
                          string.Equals(method, McpMethods.ServerDiscover, StringComparison.Ordinal))
                 {
-                    _pending[notificationId] = new PendingCall(method ?? string.Empty, string.Empty, Stopwatch.GetTimestamp());
+                    _pending.TryAdd(canonicalId, new PendingCall(method ?? string.Empty, string.Empty, Stopwatch.GetTimestamp()));
                 }
 
                 await server.WriteLineAsync(line, cancellationToken).ConfigureAwait(false);
@@ -174,22 +221,22 @@ public sealed class McpProxy
 
     private async Task<bool> InspectToolCallAsync(
         JsonElement root,
-        string line,
+        string? canonicalId,
         JsonRpcFramer client,
         CancellationToken cancellationToken)
     {
         var id = JsonRpcMessage.GetIdRaw(root);
         var tool = GetToolName(root);
         var arguments = GetArguments(root);
-        var pin = EvaluatePin(tool);
+        var (pin, schemaHash, pinRevision) = EvaluatePinSnapshot(tool);
         var inspection = _arguments.Inspect(arguments, _options.Cwd);
         if (JsonRpcMessage.GetParams(root) is { } callParameters &&
+            callParameters.ValueKind == JsonValueKind.Object &&
             (callParameters.TryGetProperty("inputResponses", out _) ||
              callParameters.TryGetProperty("requestState", out _)))
         {
             inspection = inspection.Concat(_mrtr.InspectRetry(callParameters, _options.Cwd));
         }
-        var schemaHash = _toolDefinitions.TryGetValue(tool, out var definition) ? definition.DefinitionSha256 : string.Empty;
         var target = TargetExtractor.Extract(arguments, tool);
         var context = new ToolCallContext(
             _options.ServerId,
@@ -200,7 +247,7 @@ public sealed class McpProxy
             _options.ExecutablePath,
             _serverExecutableHash,
             _era.Era.ToString().ToLowerInvariant(),
-            _pinRevision,
+            pinRevision,
             _options.SessionId,
             arguments,
             inspection,
@@ -242,9 +289,9 @@ public sealed class McpProxy
             return false;
         }
 
-        if (id is not null)
+        if (canonicalId is not null)
         {
-            _pending[id] = new PendingCall(McpMethods.ToolsCall, tool, started);
+            _pending.TryAdd(canonicalId, new PendingCall(McpMethods.ToolsCall, tool, started));
         }
 
         return true;
@@ -319,12 +366,28 @@ public sealed class McpProxy
             using (document)
             {
                 var root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                {
+                    Console.Error.WriteLine("Axiom MCP Guard: dropped non-object JSON-RPC frame from server.");
+                    if (_options.FailClosed && !_options.AuditOnly)
+                    {
+                        await client.WriteLineAsync(
+                            JsonRpcMessage.CreateErrorResponse(
+                                null,
+                                -32001,
+                                "The MCP server sent an unsupported non-object JSON-RPC frame."),
+                            cancellationToken).ConfigureAwait(false);
+                    }
+
+                    continue;
+                }
+
                 _era.ObserveServer(root);
 
                 if (JsonRpcMessage.IsResponse(root))
                 {
-                    var id = JsonRpcMessage.GetIdRaw(root);
-                    if (id is not null && _pending.TryRemove(id, out var pending))
+                    var canonicalId = JsonRpcMessage.GetCanonicalId(root);
+                    if (canonicalId is not null && _pending.TryRemove(canonicalId, out var pending))
                     {
                         try
                         {
@@ -338,6 +401,20 @@ public sealed class McpProxy
                         catch (Exception exception) when (exception is not OperationCanceledException)
                         {
                             Console.Error.WriteLine($"Axiom MCP Guard: response inspection failed: {exception.Message}");
+                            if (_options.FailClosed && !_options.AuditOnly)
+                            {
+                                var rawId = JsonRpcMessage.GetIdRaw(root);
+                                await client.WriteLineAsync(
+                                    JsonRpcMessage.CreateGuardError(
+                                        rawId,
+                                        "GUARD-RESPONSE-ERROR",
+                                        "Axiom MCP Guard failed to inspect the MCP server response.",
+                                        "enforce",
+                                        _options.ServerId,
+                                        pending.ToolName),
+                                    cancellationToken).ConfigureAwait(false);
+                                continue;
+                            }
                         }
                     }
                 }
@@ -363,7 +440,7 @@ public sealed class McpProxy
         switch (pending.Method)
         {
             case McpMethods.ToolsList:
-                await HandleToolsListAsync(resultValue, cancellationToken).ConfigureAwait(false);
+                await HandleToolsListAsync(pending, resultValue, cancellationToken).ConfigureAwait(false);
                 return null;
             case McpMethods.ToolsCall:
             {
@@ -389,6 +466,7 @@ public sealed class McpProxy
                 return BlockResultIfNeeded(root, pending.ToolName, inspection);
             }
             case McpMethods.TasksGet:
+            case McpMethods.TasksUpdate:
             {
                 var inspection = _tasks.InspectGetResult(resultValue, _options.Cwd);
                 WriteInspection("MCP_TASK_RESULT", pending.ToolName, inspection, ElapsedMilliseconds(started), string.Empty);
@@ -400,6 +478,15 @@ public sealed class McpProxy
                 var inspection = _results.Inspect(resultValue, _options.Cwd);
                 WriteInspection("MCP_READ_RESULT", pending.ToolName, inspection, ElapsedMilliseconds(started), string.Empty);
                 return BlockResultIfNeeded(root, pending.ToolName, inspection);
+            }
+            case McpMethods.SubscriptionsListen:
+            {
+                if (HasToolsListChangedSignal(resultValue))
+                {
+                    InvalidatePin("toolsListChanged");
+                }
+
+                return null;
             }
             default:
                 return null;
@@ -429,9 +516,8 @@ public sealed class McpProxy
             tool);
     }
 
-    private async Task HandleToolsListAsync(JsonElement result, CancellationToken cancellationToken)
+    private async Task HandleToolsListAsync(PendingCall pending, JsonElement result, CancellationToken cancellationToken)
     {
-        await Task.CompletedTask.ConfigureAwait(false);
         if (result.ValueKind != JsonValueKind.Object ||
             !result.TryGetProperty("tools", out var tools) ||
             tools.ValueKind != JsonValueKind.Array)
@@ -439,25 +525,60 @@ public sealed class McpProxy
             return;
         }
 
-        var definitions = ToolDefinitionHasher.HashTools(tools);
-        _toolDefinitions.Clear();
-        foreach (var definition in definitions)
+        var pageDefinitions = ToolDefinitionHasher.HashTools(tools);
+        var hasNextCursor = result.TryGetProperty("nextCursor", out var nextCursor) &&
+                            nextCursor.ValueKind == JsonValueKind.String &&
+                            !string.IsNullOrWhiteSpace(nextCursor.GetString());
+
+        ToolDefinition[] definitions;
+        lock (_pinGate)
         {
-            _toolDefinitions[definition.Name] = definition;
+            if (!pending.HasCursor)
+            {
+                _accumulatedTools.Clear();
+            }
+
+            _accumulatedTools.AddRange(pageDefinitions);
+            if (hasNextCursor)
+            {
+                return;
+            }
+
+            definitions = _accumulatedTools.ToArray();
+            _accumulatedTools.Clear();
         }
 
         var identity = BuildIdentity();
         var verification = await _pinVerifier.VerifyAsync(identity, definitions, cancellationToken).ConfigureAwait(false);
         var evaluation = verification.Evaluation;
-        _lastPinEvaluation = evaluation;
-        _pinRevision = verification.Revision;
-        _pinDirty = false;
+        var duplicateNames = ToolDefinitionHasher.FindDuplicateNames(definitions);
+        var nextDefinitions = new Dictionary<string, ToolDefinition>(StringComparer.Ordinal);
+        foreach (var definition in definitions)
+        {
+            if (!duplicateNames.Contains(definition.Name))
+            {
+                nextDefinitions[definition.Name] = definition;
+            }
+        }
+
+        string guardStatus;
+        lock (_pinGate)
+        {
+            guardStatus = _pinDirty || evaluation.HasUnapproved || evaluation.ServerIdentityChanged
+                ? "pin_required"
+                : "ok";
+            _toolDefinitions = nextDefinitions;
+            _lastPinEvaluation = evaluation;
+            _pinRevision = verification.Revision;
+            _pinDirty = false;
+        }
+
         var decision = evaluation.HasUnapproved ? "pin_required" : "approved";
         WriteEvidence(
             "MCP_SCHEMA",
             string.Join(",", evaluation.UnapprovedTools),
             decision,
-            _pinDirty ? "pin_required" : "ok",
+            guardStatus,
             0,
             evaluation.Reason,
             string.Empty,
@@ -467,22 +588,46 @@ public sealed class McpProxy
     private void HandleNotification(JsonElement root)
     {
         var method = JsonRpcMessage.GetMethod(root) ?? string.Empty;
-        var raw = root.GetRawText();
         if (string.Equals(method, McpMethods.ToolsListChanged, StringComparison.Ordinal) ||
-            raw.Contains("toolsListChanged", StringComparison.Ordinal))
+            HasToolsListChangedSignal(root))
         {
-            _pinDirty = true;
-            _toolDefinitions.Clear();
-            _lastPinEvaluation = new PinEvaluation(
-                false,
-                new List<string>(_toolDefinitions.Keys),
-                Array.Empty<string>(),
-                "tool list changed; re-list and approve before the next call");
-            WriteEvidence("MCP_SCHEMA", string.Empty, "pin_invalidated", "pin_required", 0, "toolsListChanged", string.Empty, string.Empty);
+            InvalidatePin("toolsListChanged");
         }
     }
 
-    private PinEvaluation EvaluatePin(string tool)
+    private void InvalidatePin(string reason)
+    {
+        lock (_pinGate)
+        {
+            var invalidatedTools = _toolDefinitions.Keys
+                .OrderBy(key => key, StringComparer.Ordinal)
+                .ToArray();
+            _pinDirty = true;
+            _toolDefinitions.Clear();
+            _accumulatedTools.Clear();
+            _lastPinEvaluation = new PinEvaluation(
+                false,
+                invalidatedTools,
+                Array.Empty<string>(),
+                "tool list changed; re-list and approve before the next call");
+        }
+
+        WriteEvidence("MCP_SCHEMA", string.Empty, "pin_invalidated", "pin_required", 0, reason, string.Empty, string.Empty);
+    }
+
+    private (PinEvaluation Evaluation, string SchemaHash, int PinRevision) EvaluatePinSnapshot(string tool)
+    {
+        lock (_pinGate)
+        {
+            var evaluation = EvaluatePinUnlocked(tool);
+            var schemaHash = _toolDefinitions.TryGetValue(tool, out var definition)
+                ? definition.DefinitionSha256
+                : string.Empty;
+            return (evaluation, schemaHash, _pinRevision);
+        }
+    }
+
+    private PinEvaluation EvaluatePinUnlocked(string tool)
     {
         if (_lastPinEvaluation is null)
         {
@@ -499,14 +644,85 @@ public sealed class McpProxy
             return new PinEvaluation(false, [tool], [], "the tool list changed and requires approval");
         }
 
-        if (!_toolDefinitions.TryGetValue(tool, out var definition))
+        if (!_toolDefinitions.ContainsKey(tool))
         {
             return new PinEvaluation(false, [tool], [], "tool definition was not observed");
         }
 
-        return _lastPinEvaluation.ApprovedTools.Contains(tool, StringComparer.Ordinal)
+        return _lastPinEvaluation.ApprovedTools.Contains(tool, StringComparer.Ordinal) &&
+               !_lastPinEvaluation.UnapprovedTools.Contains(tool, StringComparer.Ordinal)
             ? new PinEvaluation(false, [], [tool], "approved")
             : new PinEvaluation(false, [tool], [], "tool definition is not approved");
+    }
+
+    private static bool HasCursor(JsonElement root) =>
+        JsonRpcMessage.GetParams(root) is { } parameters &&
+        parameters.ValueKind == JsonValueKind.Object &&
+        parameters.TryGetProperty("cursor", out var cursor) &&
+        cursor.ValueKind == JsonValueKind.String &&
+        !string.IsNullOrWhiteSpace(cursor.GetString());
+
+    private static bool HasToolsListChangedSignal(JsonElement element, int depth = 0)
+    {
+        if (depth > 8)
+        {
+            return false;
+        }
+
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var property in element.EnumerateObject())
+                {
+                    if (string.Equals(property.Name, "toolsListChanged", StringComparison.Ordinal))
+                    {
+                        if (property.Value.ValueKind is JsonValueKind.True or JsonValueKind.Object or JsonValueKind.Array)
+                        {
+                            return true;
+                        }
+                    }
+
+                    if (property.Name is "method" or "event" or "type" or "topic" or "notification" &&
+                        property.Value.ValueKind == JsonValueKind.String)
+                    {
+                        var value = property.Value.GetString();
+                        if (string.Equals(value, "toolsListChanged", StringComparison.Ordinal) ||
+                            string.Equals(value, McpMethods.ToolsListChanged, StringComparison.Ordinal))
+                        {
+                            return true;
+                        }
+                    }
+
+                    if (property.Name is "events" or "notifications" or "params" or "data" or "changes" or "result" &&
+                        HasToolsListChangedSignal(property.Value, depth + 1))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.String)
+                    {
+                        var value = item.GetString();
+                        if (string.Equals(value, "toolsListChanged", StringComparison.Ordinal) ||
+                            string.Equals(value, McpMethods.ToolsListChanged, StringComparison.Ordinal))
+                        {
+                            return true;
+                        }
+                    }
+                    else if (HasToolsListChangedSignal(item, depth + 1))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            default:
+                return false;
+        }
     }
 
     private ServerIdentity BuildIdentity() =>
@@ -599,6 +815,7 @@ public sealed class McpProxy
 
     private static async Task PumpStderrAsync(ChildProcessHost child, CancellationToken cancellationToken)
     {
+        var secretDetector = new SecretDetector();
         using var reader = new StreamReader(child.StandardError, leaveOpen: true);
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -608,7 +825,7 @@ public sealed class McpProxy
                 return;
             }
 
-            var redacted = new SecretDetector().Redact(line);
+            var redacted = secretDetector.Redact(line);
             await Console.Error.WriteLineAsync($"[mcp-server] {redacted}").ConfigureAwait(false);
         }
     }
@@ -628,5 +845,5 @@ public sealed class McpProxy
     private static int ElapsedMilliseconds(long started) =>
         (int)Math.Min(int.MaxValue, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
 
-    private sealed record PendingCall(string Method, string ToolName, long Started);
+    private sealed record PendingCall(string Method, string ToolName, long Started, bool HasCursor = false);
 }

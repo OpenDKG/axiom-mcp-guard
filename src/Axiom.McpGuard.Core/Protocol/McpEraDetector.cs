@@ -10,26 +10,27 @@ namespace Axiom.McpGuard.Core.Protocol;
 /// </summary>
 public sealed class McpEraDetector
 {
-    public McpEra Era { get; private set; } = McpEra.Unknown;
+    private int _era = (int)McpEra.Unknown;
+
+    public McpEra Era => (McpEra)Volatile.Read(ref _era);
 
     public McpEra ObserveClient(JsonElement root)
     {
-        if (Era != McpEra.Unknown)
+        var current = Era;
+        if (current != McpEra.Unknown)
         {
-            return Era;
+            return current;
         }
 
         var method = JsonRpcMessage.GetMethod(root);
         if (string.Equals(method, McpMethods.Initialize, StringComparison.Ordinal))
         {
-            Era = McpEra.Legacy;
-            return Era;
+            return SetEra(McpEra.Legacy);
         }
 
         if (string.Equals(method, McpMethods.ServerDiscover, StringComparison.Ordinal))
         {
-            Era = McpEra.Modern;
-            return Era;
+            return SetEra(McpEra.Modern);
         }
 
         if (JsonRpcMessage.GetParams(root) is { } parameters &&
@@ -38,8 +39,7 @@ public sealed class McpEraDetector
             meta.ValueKind == JsonValueKind.Object &&
             meta.TryGetProperty(McpMetaKeys.ProtocolVersion, out _))
         {
-            Era = McpEra.Modern;
-            return Era;
+            return SetEra(McpEra.Modern);
         }
 
         return Era;
@@ -47,34 +47,38 @@ public sealed class McpEraDetector
 
     public McpEra ObserveServer(JsonElement root)
     {
-        if (Era != McpEra.Unknown)
+        var current = Era;
+        if (current != McpEra.Unknown)
         {
-            return Era;
+            return current;
         }
 
         if (JsonRpcMessage.GetResult(root) is { } result && result.ValueKind == JsonValueKind.Object)
         {
             if (result.TryGetProperty("resultType", out _))
             {
-                Era = McpEra.Modern;
-                return Era;
+                return SetEra(McpEra.Modern);
             }
 
             if (result.TryGetProperty("_meta", out var meta) &&
                 meta.ValueKind == JsonValueKind.Object &&
                 meta.TryGetProperty(McpMetaKeys.ServerInfo, out _))
             {
-                Era = McpEra.Modern;
-                return Era;
+                return SetEra(McpEra.Modern);
             }
 
             if (result.TryGetProperty("protocolVersion", out _))
             {
-                Era = McpEra.Legacy;
-                return Era;
+                return SetEra(McpEra.Legacy);
             }
         }
 
+        return Era;
+    }
+
+    private McpEra SetEra(McpEra detected)
+    {
+        Interlocked.CompareExchange(ref _era, (int)detected, (int)McpEra.Unknown);
         return Era;
     }
 }

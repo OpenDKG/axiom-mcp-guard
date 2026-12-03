@@ -8,12 +8,13 @@ namespace Axiom.McpGuard.Core.JsonRpc;
 /// Newline-delimited JSON-RPC framing with a hard byte cap. One instance per stream preserves
 /// leftover bytes between lines.
 /// </summary>
-public sealed class JsonRpcFramer(Stream input, Stream output)
+public sealed class JsonRpcFramer(Stream input, Stream output) : IDisposable
 {
     public const int DefaultMaxBytes = 16 * 1024 * 1024;
 
     private readonly Stream _input = input ?? throw new ArgumentNullException(nameof(input));
     private readonly Stream _output = output ?? throw new ArgumentNullException(nameof(output));
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly byte[] _buffer = new byte[16 * 1024];
     private int _offset;
     private int _count;
@@ -52,9 +53,23 @@ public sealed class JsonRpcFramer(Stream input, Stream output)
     public async Task WriteLineAsync(string line, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(line);
+        if (line.AsSpan().IndexOfAny('\r', '\n') >= 0)
+        {
+            line = line.Replace("\r", string.Empty, StringComparison.Ordinal)
+                       .Replace("\n", string.Empty, StringComparison.Ordinal);
+        }
+
         var bytes = Encoding.UTF8.GetBytes(line + "\n");
-        await _output.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
-        await _output.FlushAsync(cancellationToken).ConfigureAwait(false);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _output.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+            await _output.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
     }
 
     private static void Append(ArrayBufferWriter<byte> line, ReadOnlySpan<byte> bytes, int maxBytes)
@@ -77,6 +92,8 @@ public sealed class JsonRpcFramer(Stream input, Stream output)
 
         return Encoding.UTF8.GetString(bytes[..length]);
     }
+
+    public void Dispose() => _writeLock.Dispose();
 }
 
 public sealed class JsonRpcFrameTooLargeException(int maxBytes)

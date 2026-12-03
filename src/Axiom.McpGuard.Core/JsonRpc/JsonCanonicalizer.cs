@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
@@ -45,7 +46,15 @@ public static class JsonCanonicalizer
                     builder.Append("\\t");
                     break;
                 default:
-                    builder.Append(character);
+                    if (character < 0x20)
+                    {
+                        builder.Append(CultureInfo.InvariantCulture, $"\\u{(int)character:x4}");
+                    }
+                    else
+                    {
+                        builder.Append(character);
+                    }
+
                     break;
             }
         }

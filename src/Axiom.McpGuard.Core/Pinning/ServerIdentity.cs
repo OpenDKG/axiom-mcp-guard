@@ -67,6 +67,21 @@ public static class ToolDefinitionHasher
             .ToArray();
     }
 
+    public static HashSet<string> FindDuplicateNames(IReadOnlyList<ToolDefinition> tools)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var duplicates = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var tool in tools)
+        {
+            if (!seen.Add(tool.Name))
+            {
+                duplicates.Add(tool.Name);
+            }
+        }
+
+        return duplicates;
+    }
+
     public static string HashArguments(JsonElement arguments) =>
         Hashing.Sha256Hex(JsonCanonicalizer.Canonicalize(arguments));
 

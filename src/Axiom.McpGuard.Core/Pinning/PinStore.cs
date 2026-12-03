@@ -23,13 +23,7 @@ public sealed class PinStore(string path)
     {
         lock (_gate)
         {
-            if (!File.Exists(_path))
-            {
-                return null;
-            }
-
-            var json = File.ReadAllText(_path);
-            return JsonSerializer.Deserialize(json, PinJsonContext.Default.PinFile);
+            return LoadUnlocked();
         }
     }
 
@@ -38,21 +32,7 @@ public sealed class PinStore(string path)
         ArgumentNullException.ThrowIfNull(file);
         lock (_gate)
         {
-            var directory = System.IO.Path.GetDirectoryName(_path);
-            if (!string.IsNullOrWhiteSpace(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            var json = JsonSerializer.Serialize(file, PinJsonContext.Default.PinFile);
-            var temporary = _path + ".tmp";
-            File.WriteAllText(temporary, json);
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            }
-
-            File.Move(temporary, _path, overwrite: true);
+            SaveUnlocked(file);
         }
     }
 
@@ -63,31 +43,49 @@ public sealed class PinStore(string path)
     {
         lock (_gate)
         {
+            var duplicateNames = ToolDefinitionHasher.FindDuplicateNames(tools);
+            var uniqueTools = tools
+                .Where(tool => !duplicateNames.Contains(tool.Name))
+                .ToList();
+
             var existing = LoadUnlocked();
             if (existing is null)
             {
                 var pins = approveAll
-                    ? tools.Select(tool => new ToolPin(tool.Name, tool.DefinitionSha256, DateTimeOffset.UtcNow, "trust-on-first-use")).ToList()
+                    ? uniqueTools
+                        .Select(tool => new ToolPin(tool.Name, tool.DefinitionSha256, DateTimeOffset.UtcNow, "trust-on-first-use"))
+                        .OrderBy(pin => pin.Name, StringComparer.Ordinal)
+                        .ToList()
                     : [];
                 var initialPending = approveAll
                     ? []
-                    : tools.Select(tool => new ToolPin(tool.Name, tool.DefinitionSha256, DateTimeOffset.UtcNow, "observed")).ToList();
+                    : uniqueTools
+                        .Select(tool => new ToolPin(tool.Name, tool.DefinitionSha256, DateTimeOffset.UtcNow, "observed"))
+                        .OrderBy(pin => pin.Name, StringComparer.Ordinal)
+                        .ToList();
                 SaveUnlocked(new PinFile(2, new ServerPin(identity, pins, initialPending)));
-                var initialUnapproved = approveAll ? Array.Empty<string>() : tools.Select(tool => tool.Name).ToArray();
-                var initialApproved = approveAll ? tools.Select(tool => tool.Name).ToArray() : Array.Empty<string>();
-                return new PinEvaluation(false, initialUnapproved, initialApproved, "pin file created");
+
+                var initialApproved = approveAll
+                    ? uniqueTools.Select(tool => tool.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray()
+                    : Array.Empty<string>();
+                var initialUnapproved = (approveAll
+                        ? duplicateNames
+                        : uniqueTools.Select(tool => tool.Name).Concat(duplicateNames))
+                    .Distinct(StringComparer.Ordinal)
+                    .OrderBy(name => name, StringComparer.Ordinal)
+                    .ToArray();
+                var reason = duplicateNames.Count > 0
+                    ? "duplicate tool definitions detected"
+                    : "pin file created";
+                return new PinEvaluation(false, initialUnapproved, initialApproved, reason);
             }
 
             var serverChanged = !IdentityEquals(existing.Server.Identity, identity);
             if (serverChanged)
             {
-                var changedPending = tools
-                    .Select(tool => new ToolPin(tool.Name, tool.DefinitionSha256, DateTimeOffset.UtcNow, "observed"))
-                    .ToList();
-                SaveUnlocked(new PinFile(2, new ServerPin(identity, [], changedPending)));
                 return new PinEvaluation(
                     true,
-                    tools.Select(tool => tool.Name).ToArray(),
+                    tools.Select(tool => tool.Name).Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal).ToArray(),
                     Array.Empty<string>(),
                     "server executable, arguments, working directory or environment keys changed");
             }
@@ -101,7 +99,13 @@ public sealed class PinStore(string path)
             var unapproved = new List<string>();
             var approved = new List<string>();
             var pendingChanged = false;
-            foreach (var tool in tools)
+
+            foreach (var duplicate in duplicateNames.OrderBy(name => name, StringComparer.Ordinal))
+            {
+                unapproved.Add(duplicate);
+            }
+
+            foreach (var tool in uniqueTools)
             {
                 if (approvedPins.TryGetValue(tool.Name, out var pin) &&
                     string.Equals(pin.DefinitionSha256, tool.DefinitionSha256, StringComparison.Ordinal))
@@ -122,22 +126,6 @@ public sealed class PinStore(string path)
                     DateTimeOffset.UtcNow,
                     "observed");
                 pendingChanged = true;
-                if (approveAll)
-                {
-                    approvedPins[tool.Name] = new ToolPin(tool.Name, tool.DefinitionSha256, DateTimeOffset.UtcNow, "trust-on-first-use");
-                    approved.Add(tool.Name);
-                    pendingPins.Remove(tool.Name);
-                }
-            }
-
-            if (approveAll)
-            {
-                var updated = new PinFile(2, new ServerPin(
-                    identity,
-                    approvedPins.Values.OrderBy(pin => pin.Name, StringComparer.Ordinal).ToList(),
-                    []));
-                SaveUnlocked(updated);
-                return new PinEvaluation(false, Array.Empty<string>(), approved, "pin updated");
             }
 
             if (pendingChanged)
@@ -148,7 +136,14 @@ public sealed class PinStore(string path)
                     pendingPins.Values.OrderBy(pin => pin.Name, StringComparer.Ordinal).ToList())));
             }
 
-            return new PinEvaluation(false, unapproved, approved, unapproved.Count == 0 ? "all tools approved" : "new or changed tools require approval");
+            var finalUnapproved = unapproved.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+            var finalApproved = approved.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+            var finalReason = duplicateNames.Count > 0
+                ? "duplicate tool definitions detected"
+                : finalUnapproved.Length == 0
+                    ? "all tools approved"
+                    : "new or changed tools require approval";
+            return new PinEvaluation(false, finalUnapproved, finalApproved, finalReason);
         }
     }
 
@@ -246,7 +241,13 @@ public sealed class PinStore(string path)
         }
 
         var json = File.ReadAllText(_path);
-        return JsonSerializer.Deserialize(json, PinJsonContext.Default.PinFile);
+        var parsed = JsonSerializer.Deserialize(json, PinJsonContext.Default.PinFile);
+        if (parsed?.Server?.Identity is null || parsed.Server.Tools is null)
+        {
+            throw new InvalidDataException($"Pin file '{_path}' is corrupted or incomplete.");
+        }
+
+        return parsed;
     }
 
     private void SaveUnlocked(PinFile file)
@@ -258,7 +259,7 @@ public sealed class PinStore(string path)
         }
 
         var json = JsonSerializer.Serialize(file, PinJsonContext.Default.PinFile);
-        var temporary = _path + ".tmp";
+        var temporary = $"{_path}.tmp.{Environment.ProcessId}.{Guid.NewGuid():N}";
         File.WriteAllText(temporary, json);
         if (!OperatingSystem.IsWindows())
         {

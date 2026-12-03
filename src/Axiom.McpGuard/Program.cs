@@ -12,39 +12,48 @@ internal static class Program
 
     private static async Task<int> Main(string[] args)
     {
-        if (args.Length == 0 || args.Contains("--help", StringComparer.Ordinal) || args.Contains("-h", StringComparer.Ordinal))
+        if (args.Length == 0)
         {
             PrintUsage();
-            return args.Length == 0 ? 2 : 0;
+            return 2;
         }
 
-        if (args.Contains("--version", StringComparer.Ordinal))
-        {
-            Console.WriteLine($"Axiom.McpGuard {Version}");
-            return 0;
-        }
-
-        if (args.Length > 0 && string.Equals(args[0], "pins", StringComparison.Ordinal))
+        if (string.Equals(args[0], "pins", StringComparison.Ordinal))
         {
             return PinCommands.Run(args[1..]);
         }
 
-        if (args.Length > 0 && string.Equals(args[0], "doctor", StringComparison.Ordinal))
+        if (string.Equals(args[0], "doctor", StringComparison.Ordinal))
         {
             return await DoctorCommand.RunAsync(args[1..]).ConfigureAwait(false);
         }
 
-        if (args.Length > 0 && string.Equals(args[0], "benchmark", StringComparison.Ordinal))
+        if (string.Equals(args[0], "benchmark", StringComparison.Ordinal))
         {
             return BenchmarkCommand.Run(args[1..]);
         }
 
-        if (args.Length > 0 && string.Equals(args[0], "evidence", StringComparison.Ordinal))
+        if (string.Equals(args[0], "evidence", StringComparison.Ordinal))
         {
             return EvidenceCommands.Run(args[1..]);
         }
 
         var separator = Array.IndexOf(args, "--");
+        var beforeSeparator = separator >= 0 ? args[..separator] : args;
+
+        if (beforeSeparator.Contains("--help", StringComparer.Ordinal) ||
+            beforeSeparator.Contains("-h", StringComparer.Ordinal))
+        {
+            PrintUsage();
+            return 0;
+        }
+
+        if (beforeSeparator.Contains("--version", StringComparer.Ordinal))
+        {
+            Console.WriteLine($"Axiom.McpGuard {Version}");
+            return 0;
+        }
+
         if (separator < 0 || separator == args.Length - 1)
         {
             Console.Error.WriteLine("Axiom.McpGuard: the real MCP server must follow `--`.");
@@ -69,59 +78,68 @@ internal static class Program
         var axiomPipe = IpcPipe.Name;
         var protectedPatterns = new List<string>();
 
-        for (var index = 0; index < optionArgs.Length; index++)
+        try
         {
-            var option = optionArgs[index];
-            switch (option)
+            for (var index = 0; index < optionArgs.Length; index++)
             {
-                case "--server-id":
-                    serverId = Next(optionArgs, ref index, option);
-                    break;
-                case "--pin":
-                    pinPath = Next(optionArgs, ref index, option);
-                    break;
-                case "--evidence":
-                    evidencePath = Next(optionArgs, ref index, option);
-                    break;
-                case "--cwd":
-                    cwd = Next(optionArgs, ref index, option);
-                    break;
-                case "--session":
-                    sessionId = Next(optionArgs, ref index, option);
-                    break;
-                case "--protected":
-                    protectedPatterns.Add(Next(optionArgs, ref index, option));
-                    break;
-                case "--audit":
-                    auditOnly = true;
-                    break;
-                case "--fail-open":
-                    failClosed = false;
-                    break;
-                case "--fail-closed":
-                    failClosed = true;
-                    break;
-                case "--trust-on-first-use":
-                    trustOnFirstUse = true;
-                    break;
-                case "--axiom-ipc":
-                    useAxiomIpc = true;
-                    break;
-                case "--axiom-pipe":
-                    axiomPipe = Next(optionArgs, ref index, option);
-                    break;
-                case "--evidence-chain":
-                    evidenceChain = true;
-                    break;
-                case "--evidence-key":
-                    evidenceKeyPath = Next(optionArgs, ref index, option);
-                    evidenceChain = true;
-                    break;
-                default:
-                    Console.Error.WriteLine($"Axiom.McpGuard: unknown option `{option}`.");
-                    PrintUsage();
-                    return 2;
+                var option = optionArgs[index];
+                switch (option)
+                {
+                    case "--server-id":
+                        serverId = Next(optionArgs, ref index, option);
+                        break;
+                    case "--pin":
+                        pinPath = Next(optionArgs, ref index, option);
+                        break;
+                    case "--evidence":
+                        evidencePath = Next(optionArgs, ref index, option);
+                        break;
+                    case "--cwd":
+                        cwd = Next(optionArgs, ref index, option);
+                        break;
+                    case "--session":
+                        sessionId = Next(optionArgs, ref index, option);
+                        break;
+                    case "--protected":
+                        protectedPatterns.Add(Next(optionArgs, ref index, option));
+                        break;
+                    case "--audit":
+                        auditOnly = true;
+                        break;
+                    case "--fail-open":
+                        failClosed = false;
+                        break;
+                    case "--fail-closed":
+                        failClosed = true;
+                        break;
+                    case "--trust-on-first-use":
+                        trustOnFirstUse = true;
+                        break;
+                    case "--axiom-ipc":
+                        useAxiomIpc = true;
+                        break;
+                    case "--axiom-pipe":
+                        axiomPipe = Next(optionArgs, ref index, option);
+                        break;
+                    case "--evidence-chain":
+                        evidenceChain = true;
+                        break;
+                    case "--evidence-key":
+                        evidenceKeyPath = Next(optionArgs, ref index, option);
+                        evidenceChain = true;
+                        break;
+                    default:
+                        Console.Error.WriteLine($"Axiom.McpGuard: unknown option `{option}`.");
+                        PrintUsage();
+                        return 2;
+                }
             }
+        }
+        catch (ArgumentException exception)
+        {
+            Console.Error.WriteLine($"Axiom.McpGuard: {exception.Message}");
+            PrintUsage();
+            return 2;
         }
 
         if (string.IsNullOrWhiteSpace(serverId))

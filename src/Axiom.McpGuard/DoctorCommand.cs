@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+using System.Text.Json;
 using Axiom.McpGuard.Core.Audit;
 using Axiom.McpGuard.Core.Diagnostics;
 using Axiom.McpGuard.Core.Enforcement.AxiomIpc;
@@ -28,20 +29,28 @@ internal static class DoctorCommand
         if (options.TryGetValue("pin", out var pinPath) && !string.IsNullOrWhiteSpace(pinPath))
         {
             var store = new PinStore(pinPath);
-            pin = store.Load();
-            if (pin is null)
+            try
             {
-                Fail("pin file", $"not found: {store.Path}");
-                failures++;
-            }
-            else
-            {
-                Ok("pin file", $"{store.Path} ({pin.Server.Tools.Count} approved, {pin.Server.PendingTools?.Count ?? 0} pending)");
-                if (pin.Server.PendingTools is { Count: > 0 } pending)
+                pin = store.Load();
+                if (pin is null)
                 {
-                    Warn("pending tools", $"{pending.Count} tool(s) require approval");
-                    warnings++;
+                    Fail("pin file", $"not found: {store.Path}");
+                    failures++;
                 }
+                else
+                {
+                    Ok("pin file", $"{store.Path} ({pin.Server.Tools.Count} approved, {pin.Server.PendingTools?.Count ?? 0} pending)");
+                    if (pin.Server.PendingTools is { Count: > 0 } pending)
+                    {
+                        Warn("pending tools", $"{pending.Count} tool(s) require approval");
+                        warnings++;
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+            {
+                Fail("pin file", $"unreadable or invalid ({store.Path}): {exception.Message}");
+                failures++;
             }
         }
         else
@@ -65,16 +74,24 @@ internal static class DoctorCommand
         }
         else
         {
-            var actual = Hashing.Sha256File(executable);
-            if (pin is not null &&
-                !string.Equals(actual, pin.Server.Identity.ExecutableSha256, StringComparison.Ordinal))
+            try
             {
-                Fail("server hash", "the executable changed since the pin was approved");
-                failures++;
+                var actual = Hashing.Sha256File(executable);
+                if (pin is not null &&
+                    !string.Equals(actual, pin.Server.Identity.ExecutableSha256, StringComparison.Ordinal))
+                {
+                    Fail("server hash", "the executable changed since the pin was approved");
+                    failures++;
+                }
+                else
+                {
+                    Ok("server", executable);
+                }
             }
-            else
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                Ok("server", executable);
+                Fail("server", $"could not hash executable ({executable}): {exception.Message}");
+                failures++;
             }
         }
 

@@ -24,6 +24,13 @@ public static class TargetExtractor
         "url", "uri", "endpoint", "host", "domain",
     };
 
+    private static readonly string[] HighRiskTokens =
+    [
+        "..", ".ssh", ".env", ".aws", ".gnupg", "/etc/", "\\windows\\system32",
+        "169.254.169.254", "metadata.google.internal", "credentials", "id_rsa", "id_ed25519",
+        "passwd", "shadow", "secret", "token", "rm ", "del ", "powershell", "cmd.exe",
+    ];
+
     public static string Extract(JsonElement arguments, string fallback)
     {
         if (arguments.ValueKind != JsonValueKind.Object)
@@ -31,15 +38,33 @@ public static class TargetExtractor
             return fallback;
         }
 
-        var target = Find(arguments, 0);
-        return string.IsNullOrWhiteSpace(target) ? fallback : target;
+        var candidates = new List<(int Priority, string Key, string Value)>();
+        Collect(arguments, 0, candidates);
+        if (candidates.Count == 0)
+        {
+            return fallback;
+        }
+
+        candidates.Sort(static (left, right) =>
+        {
+            var priorityCompare = right.Priority.CompareTo(left.Priority);
+            if (priorityCompare != 0)
+            {
+                return priorityCompare;
+            }
+
+            var keyCompare = StringComparer.OrdinalIgnoreCase.Compare(left.Key, right.Key);
+            return keyCompare != 0 ? keyCompare : StringComparer.Ordinal.Compare(left.Value, right.Value);
+        });
+
+        return candidates[0].Value;
     }
 
-    private static string? Find(JsonElement value, int depth)
+    private static void Collect(JsonElement value, int depth, List<(int Priority, string Key, string Value)> candidates)
     {
-        if (depth > 16)
+        if (depth > 16 || candidates.Count >= 64)
         {
-            return null;
+            return;
         }
 
         switch (value.ValueKind)
@@ -47,23 +72,27 @@ public static class TargetExtractor
             case JsonValueKind.Object:
                 foreach (var property in value.EnumerateObject())
                 {
-                    if (property.Value.ValueKind == JsonValueKind.String &&
-                        (PathKeys.Contains(property.Name) || CommandKeys.Contains(property.Name) || UrlKeys.Contains(property.Name)))
+                    if (candidates.Count >= 64)
                     {
-                        var stringValue = property.Value.GetString();
-                        if (!string.IsNullOrWhiteSpace(stringValue))
+                        return;
+                    }
+
+                    if (property.Value.ValueKind == JsonValueKind.String)
+                    {
+                        var basePriority = GetKeyPriority(property.Name);
+                        if (basePriority > 0)
                         {
-                            return stringValue;
+                            var stringValue = property.Value.GetString();
+                            if (!string.IsNullOrWhiteSpace(stringValue))
+                            {
+                                var priority = basePriority + (IsHighRiskValue(stringValue) ? 100 : 0);
+                                candidates.Add((priority, property.Name, stringValue));
+                            }
                         }
                     }
-                }
-
-                foreach (var property in value.EnumerateObject())
-                {
-                    var nested = Find(property.Value, depth + 1);
-                    if (!string.IsNullOrWhiteSpace(nested))
+                    else
                     {
-                        return nested;
+                        Collect(property.Value, depth + 1, candidates);
                     }
                 }
 
@@ -71,16 +100,48 @@ public static class TargetExtractor
             case JsonValueKind.Array:
                 foreach (var item in value.EnumerateArray())
                 {
-                    var nested = Find(item, depth + 1);
-                    if (!string.IsNullOrWhiteSpace(nested))
+                    if (candidates.Count >= 64)
                     {
-                        return nested;
+                        return;
                     }
+
+                    Collect(item, depth + 1, candidates);
                 }
 
                 break;
         }
+    }
 
-        return null;
+    private static int GetKeyPriority(string key)
+    {
+        if (CommandKeys.Contains(key))
+        {
+            return 30;
+        }
+
+        if (PathKeys.Contains(key))
+        {
+            return 20;
+        }
+
+        if (UrlKeys.Contains(key))
+        {
+            return 10;
+        }
+
+        return 0;
+    }
+
+    private static bool IsHighRiskValue(string value)
+    {
+        foreach (var token in HighRiskTokens)
+        {
+            if (value.Contains(token, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

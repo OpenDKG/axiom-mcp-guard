@@ -70,13 +70,20 @@ public sealed class AxiomPinVerifier(
         {
             var response = await _client.VerifyPinAsync(request, cancellationToken).ConfigureAwait(false);
             ServiceAvailable = true;
-            var approved = response.Approved.OrderBy(name => name, StringComparer.Ordinal).ToArray();
+            var duplicateNames = ToolDefinitionHasher.FindDuplicateNames(tools);
+            var approved = response.Approved
+                .Where(name => !duplicateNames.Contains(name))
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(name => name, StringComparer.Ordinal)
+                .ToArray();
             var blocked = response.Blocked
+                .Concat(duplicateNames)
                 .Concat(tools.Select(tool => tool.Name).Except(approved, StringComparer.Ordinal))
                 .Distinct(StringComparer.Ordinal)
                 .OrderBy(name => name, StringComparer.Ordinal)
                 .ToArray();
-            var evaluation = new PinEvaluation(false, blocked, approved, response.Reason);
+            var reason = duplicateNames.Count > 0 ? "duplicate tool definitions detected" : response.Reason;
+            var evaluation = new PinEvaluation(false, blocked, approved, reason);
             return new PinVerification(evaluation, response.PinRevision, "axiom");
         }
         catch (IpcClientException exception) when (

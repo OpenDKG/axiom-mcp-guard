@@ -11,8 +11,9 @@ namespace Axiom.McpGuard.Core.Proxy;
 public sealed class ChildProcessHost : IAsyncDisposable
 {
     private readonly Process _process;
-    private readonly IntPtr _jobHandle;
+    private IntPtr _jobHandle;
     private readonly bool _ownsJob;
+    private int _disposed;
 
     private ChildProcessHost(Process process, IntPtr jobHandle, bool ownsJob)
     {
@@ -122,6 +123,11 @@ public sealed class ChildProcessHost : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
         CloseInput();
         try
         {
@@ -140,9 +146,10 @@ public sealed class ChildProcessHost : IAsyncDisposable
         }
         finally
         {
-            if (_ownsJob && _jobHandle != IntPtr.Zero)
+            var handle = Interlocked.Exchange(ref _jobHandle, IntPtr.Zero);
+            if (_ownsJob && handle != IntPtr.Zero)
             {
-                WindowsJobObject.Close(_jobHandle);
+                WindowsJobObject.Close(handle);
             }
 
             _process.Dispose();
