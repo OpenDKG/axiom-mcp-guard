@@ -122,6 +122,7 @@ public sealed class EvidenceWriter
             RotateIfNeeded();
             var json = JsonSerializer.Serialize(evidence, EvidenceJsonContext.Default.EvidenceEvent);
             File.AppendAllText(_path, json + Environment.NewLine);
+            EnsureOwnerOnly(_path);
 
             if (_chainPath is null || _hmacKey is null)
             {
@@ -144,7 +145,25 @@ public sealed class EvidenceWriter
             };
             var chainJson = JsonSerializer.Serialize(entry, EvidenceChainJsonContext.Default.EvidenceChainEntry);
             File.AppendAllText(_chainPath, chainJson + Environment.NewLine);
+            EnsureOwnerOnly(_chainPath);
             _lastHash = entry.EntryHash;
+        }
+    }
+
+    private static void EnsureOwnerOnly(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // The file was written; a later permission sweep can tighten it.
         }
     }
 

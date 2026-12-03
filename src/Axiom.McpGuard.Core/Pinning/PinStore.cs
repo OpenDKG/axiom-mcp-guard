@@ -47,6 +47,11 @@ public sealed class PinStore(string path)
             var json = JsonSerializer.Serialize(file, PinJsonContext.Default.PinFile);
             var temporary = _path + ".tmp";
             File.WriteAllText(temporary, json);
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+
             File.Move(temporary, _path, overwrite: true);
         }
     }
@@ -255,6 +260,11 @@ public sealed class PinStore(string path)
         var json = JsonSerializer.Serialize(file, PinJsonContext.Default.PinFile);
         var temporary = _path + ".tmp";
         File.WriteAllText(temporary, json);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
         File.Move(temporary, _path, overwrite: true);
     }
 
