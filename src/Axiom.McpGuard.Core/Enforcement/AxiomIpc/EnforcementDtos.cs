@@ -61,6 +61,49 @@ public sealed record EnforcementEvaluateRequest
     public McpContext? McpContext { get; init; }
 }
 
+public sealed record VerifyPinTool
+{
+    public required string Name { get; init; }
+
+    public required string DefinitionSha256 { get; init; }
+
+    public string? Description { get; init; }
+
+    public string? InputSchemaSha256 { get; init; }
+}
+
+public sealed record VerifyPinRequest
+{
+    public required string ServerId { get; init; }
+
+    public required string ExecutablePath { get; init; }
+
+    public required string ExecutableSha256 { get; init; }
+
+    public required string ArgsSha256 { get; init; }
+
+    public required string Cwd { get; init; }
+
+    public required string[] EnvKeys { get; init; }
+
+    public required string ProtocolEra { get; init; }
+
+    public required VerifyPinTool[] Tools { get; init; }
+}
+
+public sealed record VerifyPinResponse
+{
+    public required int PinRevision { get; init; }
+
+    public required string[] Approved { get; init; }
+
+    public required string[] Blocked { get; init; }
+
+    public required string Reason { get; init; }
+
+    public required bool RequiresApproval { get; init; }
+}
+
 /// <summary>Mirrors Axiom's EnforcementVerdictDto.</summary>
 public sealed record EnforcementVerdictDto
 {
