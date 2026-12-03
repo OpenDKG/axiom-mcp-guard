@@ -1,0 +1,586 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text.Json;
+using Axiom.McpGuard.Core.Audit;
+using Axiom.McpGuard.Core.Enforcement;
+using Axiom.McpGuard.Core.Enforcement.AxiomIpc;
+using Axiom.McpGuard.Core.Inspection;
+using Axiom.McpGuard.Core.JsonRpc;
+using Axiom.McpGuard.Core.Pinning;
+using Axiom.McpGuard.Core.Protocol;
+
+namespace Axiom.McpGuard.Core.Proxy;
+
+/// <summary>
+/// Transparent MCP stdio proxy with passive era detection, full tool-definition pinning, argument
+/// and result inspection, MRTR/task inspection and an optional Axiom enforcement verdict.
+/// </summary>
+public sealed class McpProxy
+{
+    private readonly ProxyOptions _options;
+    private readonly IVerdictProvider _verdictProvider;
+    private readonly PinStore _pinStore;
+    private readonly EvidenceWriter _evidence;
+    private readonly PathCanonicalizer _paths;
+    private readonly ArgumentInspector _arguments;
+    private readonly ResultInspector _results;
+    private readonly MrtrInspector _mrtr;
+    private readonly TaskInspector _tasks;
+    private readonly McpEraDetector _era = new();
+    private readonly ConcurrentDictionary<string, PendingCall> _pending = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, ToolDefinition> _toolDefinitions = new(StringComparer.Ordinal);
+    private PinEvaluation? _lastPinEvaluation;
+    private bool _pinDirty;
+
+    public McpProxy(ProxyOptions options, IVerdictProvider? verdictProvider = null)
+    {
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+        _verdictProvider = verdictProvider ?? new AxiomIpcVerdictProvider();
+        _pinStore = new PinStore(options.PinPath);
+        _evidence = new EvidenceWriter(options.EvidencePath);
+        _paths = new PathCanonicalizer(options.ProtectedPatterns);
+        _arguments = new ArgumentInspector(_paths);
+        _results = new ResultInspector();
+        _mrtr = new MrtrInspector(_arguments);
+        _tasks = new TaskInspector(_results, _mrtr);
+    }
+
+    public async Task<int> RunAsync(CancellationToken cancellationToken = default)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        await using var child = ChildProcessHost.Start(
+            _options.ExecutablePath,
+            _options.Arguments,
+            _options.Cwd);
+
+        var client = new JsonRpcFramer(Console.OpenStandardInput(), Console.OpenStandardOutput());
+        var serverReader = new JsonRpcFramer(child.StandardOutput, Stream.Null);
+        var serverWriter = new JsonRpcFramer(Stream.Null, child.StandardInput);
+
+        Console.Error.WriteLine(
+            $"Axiom MCP Guard: server={_options.ServerId} mode={(_options.AuditOnly ? "audit" : "enforce")} " +
+            $"fail={(_options.FailClosed ? "closed" : "open")}");
+
+        var clientTask = PumpClientAsync(client, serverWriter, linked.Token);
+        var serverTask = PumpServerAsync(serverReader, client, child, linked.Token);
+        var stderrTask = PumpStderrAsync(child, linked.Token);
+
+        var first = await Task.WhenAny(clientTask, serverTask).ConfigureAwait(false);
+        linked.Cancel();
+
+        await IgnoreCancellationAsync(first).ConfigureAwait(false);
+        await IgnoreCancellationAsync(clientTask).ConfigureAwait(false);
+        await IgnoreCancellationAsync(serverTask).ConfigureAwait(false);
+        await IgnoreCancellationAsync(stderrTask).ConfigureAwait(false);
+
+        child.CloseInput();
+        return child.HasExited ? child.ExitCode : 0;
+    }
+
+    private async Task PumpClientAsync(
+        JsonRpcFramer client,
+        JsonRpcFramer server,
+        CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            var line = await client.ReadLineAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (line is null)
+            {
+                return;
+            }
+
+            JsonDocument document;
+            try
+            {
+                document = JsonDocument.Parse(line);
+            }
+            catch (JsonException)
+            {
+                await client.WriteLineAsync(
+                    JsonRpcMessage.CreateErrorResponse(null, -32700, "Parse error"),
+                    cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+
+            using (document)
+            {
+                var root = document.RootElement;
+                _era.ObserveClient(root);
+                var method = JsonRpcMessage.GetMethod(root);
+                if (string.Equals(method, McpMethods.ToolsCall, StringComparison.Ordinal))
+                {
+                    var allow = await InspectToolCallAsync(root, line, client, cancellationToken).ConfigureAwait(false);
+                    if (!allow)
+                    {
+                        continue;
+                    }
+                }
+                else if (string.Equals(method, McpMethods.TasksUpdate, StringComparison.Ordinal))
+                {
+                    var allow = await InspectTaskUpdateAsync(root, client, cancellationToken).ConfigureAwait(false);
+                    if (!allow)
+                    {
+                        continue;
+                    }
+                }
+                else if (JsonRpcMessage.GetIdRaw(root) is { } id &&
+                         method is McpMethods.ToolsList or McpMethods.ResourcesRead or McpMethods.PromptsGet
+                             or McpMethods.TasksGet or McpMethods.TasksUpdate or McpMethods.SubscriptionsListen)
+                {
+                    _pending[id] = new PendingCall(method ?? string.Empty, GetToolName(root), Stopwatch.GetTimestamp());
+                }
+                else if (JsonRpcMessage.GetIdRaw(root) is { } notificationId &&
+                         string.Equals(method, McpMethods.ServerDiscover, StringComparison.Ordinal))
+                {
+                    _pending[notificationId] = new PendingCall(method ?? string.Empty, string.Empty, Stopwatch.GetTimestamp());
+                }
+
+                await server.WriteLineAsync(line, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task<bool> InspectToolCallAsync(
+        JsonElement root,
+        string line,
+        JsonRpcFramer client,
+        CancellationToken cancellationToken)
+    {
+        var id = JsonRpcMessage.GetIdRaw(root);
+        var tool = GetToolName(root);
+        var arguments = GetArguments(root);
+        var pin = EvaluatePin(tool);
+        var inspection = _arguments.Inspect(arguments, _options.Cwd);
+        if (JsonRpcMessage.GetParams(root) is { } callParameters &&
+            (callParameters.TryGetProperty("inputResponses", out _) ||
+             callParameters.TryGetProperty("requestState", out _)))
+        {
+            inspection = inspection.Concat(_mrtr.InspectRetry(callParameters, _options.Cwd));
+        }
+        var schemaHash = _toolDefinitions.TryGetValue(tool, out var definition) ? definition.DefinitionSha256 : string.Empty;
+        var target = TargetExtractor.Extract(arguments, tool);
+        var context = new ToolCallContext(
+            _options.ServerId,
+            tool,
+            target,
+            ToolDefinitionHasher.HashArguments(arguments),
+            schemaHash,
+            _options.ExecutablePath,
+            _era.Era.ToString().ToLowerInvariant(),
+            _options.SessionId,
+            arguments,
+            inspection,
+            pin);
+
+        var started = Stopwatch.GetTimestamp();
+        GuardVerdict verdict;
+        try
+        {
+            verdict = await _verdictProvider.EvaluateAsync(context, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            verdict = GuardVerdict.Unavailable("guard", exception.Message);
+        }
+
+        var shouldBlock = verdict.Decision == GuardDecision.Block ||
+                          (verdict.Decision == GuardDecision.Unavailable && _options.FailClosed);
+        var decision = shouldBlock ? "block" : verdict.Decision.ToString().ToLowerInvariant();
+        var duration = ElapsedMilliseconds(started);
+        WriteEvidence(
+            "MCP_TOOL_CALL",
+            tool,
+            decision,
+            shouldBlock && _options.AuditOnly ? "would_block" : shouldBlock ? "blocked" : "allowed",
+            duration,
+            verdict.RuleId,
+            id,
+            schemaHash);
+
+        if (shouldBlock && !_options.AuditOnly)
+        {
+            var message = string.IsNullOrWhiteSpace(verdict.Reason)
+                ? "Axiom MCP Guard blocked this tool call."
+                : $"Axiom MCP Guard blocked this tool call: {verdict.RuleId} ({verdict.Reason}).";
+            await client.WriteLineAsync(
+                JsonRpcMessage.CreateGuardError(id, verdict.RuleId, message, "enforce", _options.ServerId, tool),
+                cancellationToken).ConfigureAwait(false);
+            return false;
+        }
+
+        if (id is not null)
+        {
+            _pending[id] = new PendingCall(McpMethods.ToolsCall, tool, started);
+        }
+
+        return true;
+    }
+
+    private async Task<bool> InspectTaskUpdateAsync(
+        JsonElement root,
+        JsonRpcFramer client,
+        CancellationToken cancellationToken)
+    {
+        var id = JsonRpcMessage.GetIdRaw(root);
+        var parameters = JsonRpcMessage.GetParams(root) ?? default;
+        var inspection = _tasks.InspectUpdate(parameters, _options.Cwd);
+        WriteInspection("MCP_TASK_UPDATE", "tasks/update", inspection, 0, string.Empty);
+        var blocking = inspection.Findings.FirstOrDefault(finding => finding.Action == FindingAction.Block);
+        if (blocking is null || _options.AuditOnly)
+        {
+            return true;
+        }
+
+        await client.WriteLineAsync(
+            JsonRpcMessage.CreateGuardError(
+                id,
+                blocking.RuleId,
+                $"Axiom MCP Guard blocked the task update: {blocking.RuleId} ({blocking.Detail}).",
+                "enforce",
+                _options.ServerId,
+                "tasks/update"),
+            cancellationToken).ConfigureAwait(false);
+        return false;
+    }
+
+    private async Task PumpServerAsync(
+        JsonRpcFramer server,
+        JsonRpcFramer client,
+        ChildProcessHost child,
+        CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            var line = await server.ReadLineAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (line is null)
+            {
+                return;
+            }
+
+            JsonDocument document;
+            try
+            {
+                document = JsonDocument.Parse(line);
+            }
+            catch (JsonException)
+            {
+                await client.WriteLineAsync(
+                    JsonRpcMessage.CreateErrorResponse(null, -32700, "The MCP server returned malformed JSON."),
+                    cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            using (document)
+            {
+                var root = document.RootElement;
+                _era.ObserveServer(root);
+
+                if (JsonRpcMessage.IsResponse(root))
+                {
+                    var id = JsonRpcMessage.GetIdRaw(root);
+                    if (id is not null && _pending.TryRemove(id, out var pending))
+                    {
+                        try
+                        {
+                            var replacement = await HandleResponseAsync(pending, root, cancellationToken).ConfigureAwait(false);
+                            if (replacement is not null)
+                            {
+                                await client.WriteLineAsync(replacement, cancellationToken).ConfigureAwait(false);
+                                continue;
+                            }
+                        }
+                        catch (Exception exception) when (exception is not OperationCanceledException)
+                        {
+                            Console.Error.WriteLine($"Axiom MCP Guard: response inspection failed: {exception.Message}");
+                        }
+                    }
+                }
+                else if (JsonRpcMessage.IsNotification(root))
+                {
+                    HandleNotification(root);
+                }
+
+                await client.WriteLineAsync(line, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task<string?> HandleResponseAsync(PendingCall pending, JsonElement root, CancellationToken cancellationToken)
+    {
+        var result = JsonRpcMessage.GetResult(root);
+        if (result is not { } resultValue)
+        {
+            return null;
+        }
+
+        var started = pending.Started;
+        switch (pending.Method)
+        {
+            case McpMethods.ToolsList:
+                await HandleToolsListAsync(resultValue, cancellationToken).ConfigureAwait(false);
+                return null;
+            case McpMethods.ToolsCall:
+            {
+                InspectionResult inspection;
+                string eventType;
+                if (resultValue.ValueKind == JsonValueKind.Object &&
+                    resultValue.TryGetProperty("resultType", out var resultType) &&
+                    resultType.ValueKind == JsonValueKind.String &&
+                    string.Equals(resultType.GetString(), "input_required", StringComparison.Ordinal))
+                {
+                    inspection = _mrtr.InspectInputRequests(
+                        resultValue.TryGetProperty("inputRequests", out var requests) ? requests : default,
+                        _options.Cwd);
+                    eventType = "MCP_MRTR_INPUT_REQUIRED";
+                }
+                else
+                {
+                    inspection = _results.Inspect(resultValue, _options.Cwd);
+                    eventType = "MCP_RESULT";
+                }
+
+                WriteInspection(eventType, pending.ToolName, inspection, ElapsedMilliseconds(started), string.Empty);
+                return BlockResultIfNeeded(root, pending.ToolName, inspection);
+            }
+            case McpMethods.TasksGet:
+            {
+                var inspection = _tasks.InspectGetResult(resultValue, _options.Cwd);
+                WriteInspection("MCP_TASK_RESULT", pending.ToolName, inspection, ElapsedMilliseconds(started), string.Empty);
+                return BlockResultIfNeeded(root, pending.ToolName, inspection);
+            }
+            case McpMethods.ResourcesRead:
+            case McpMethods.PromptsGet:
+            {
+                var inspection = _results.Inspect(resultValue, _options.Cwd);
+                WriteInspection("MCP_READ_RESULT", pending.ToolName, inspection, ElapsedMilliseconds(started), string.Empty);
+                return BlockResultIfNeeded(root, pending.ToolName, inspection);
+            }
+            default:
+                return null;
+        }
+    }
+
+    private string? BlockResultIfNeeded(JsonElement root, string tool, InspectionResult inspection)
+    {
+        if (_options.AuditOnly)
+        {
+            return null;
+        }
+
+        var blocking = inspection.Findings.FirstOrDefault(finding => finding.Action == FindingAction.Block);
+        if (blocking is null)
+        {
+            return null;
+        }
+
+        var id = JsonRpcMessage.GetIdRaw(root);
+        return JsonRpcMessage.CreateGuardError(
+            id,
+            blocking.RuleId,
+            $"Axiom MCP Guard blocked this MCP result: {blocking.RuleId} ({blocking.Detail}).",
+            "enforce",
+            _options.ServerId,
+            tool);
+    }
+
+    private async Task HandleToolsListAsync(JsonElement result, CancellationToken cancellationToken)
+    {
+        await Task.CompletedTask.ConfigureAwait(false);
+        if (result.ValueKind != JsonValueKind.Object ||
+            !result.TryGetProperty("tools", out var tools) ||
+            tools.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        var definitions = ToolDefinitionHasher.HashTools(tools);
+        _toolDefinitions.Clear();
+        foreach (var definition in definitions)
+        {
+            _toolDefinitions[definition.Name] = definition;
+        }
+
+        var identity = BuildIdentity();
+        var evaluation = _pinStore.EvaluateAndUpdate(identity, definitions, _options.TrustOnFirstUse);
+        _lastPinEvaluation = evaluation;
+        _pinDirty = evaluation.HasUnapproved;
+        var decision = evaluation.HasUnapproved ? "pin_required" : "approved";
+        WriteEvidence(
+            "MCP_SCHEMA",
+            string.Join(",", evaluation.UnapprovedTools),
+            decision,
+            _pinDirty ? "pin_required" : "ok",
+            0,
+            evaluation.Reason,
+            string.Empty,
+            string.Empty);
+    }
+
+    private void HandleNotification(JsonElement root)
+    {
+        var method = JsonRpcMessage.GetMethod(root) ?? string.Empty;
+        var raw = root.GetRawText();
+        if (string.Equals(method, McpMethods.ToolsListChanged, StringComparison.Ordinal) ||
+            raw.Contains("toolsListChanged", StringComparison.Ordinal))
+        {
+            _pinDirty = true;
+            _toolDefinitions.Clear();
+            _lastPinEvaluation = new PinEvaluation(
+                false,
+                new List<string>(_toolDefinitions.Keys),
+                Array.Empty<string>(),
+                "tool list changed; re-list and approve before the next call");
+            WriteEvidence("MCP_SCHEMA", string.Empty, "pin_invalidated", "pin_required", 0, "toolsListChanged", string.Empty, string.Empty);
+        }
+    }
+
+    private PinEvaluation EvaluatePin(string tool)
+    {
+        if (_lastPinEvaluation is null)
+        {
+            return new PinEvaluation(false, [tool], [], "tools/list has not completed");
+        }
+
+        if (_lastPinEvaluation.ServerIdentityChanged)
+        {
+            return _lastPinEvaluation;
+        }
+
+        if (_pinDirty)
+        {
+            return new PinEvaluation(false, [tool], [], "the tool list changed and requires approval");
+        }
+
+        if (!_toolDefinitions.TryGetValue(tool, out var definition))
+        {
+            return new PinEvaluation(false, [tool], [], "tool definition was not observed");
+        }
+
+        return _pinStore.IsApproved(tool, definition.DefinitionSha256)
+            ? new PinEvaluation(false, [], [tool], "approved")
+            : new PinEvaluation(false, [tool], [], "tool definition is not approved");
+    }
+
+    private ServerIdentity BuildIdentity() =>
+        ServerIdentityFactory.Create(
+            _options.ServerId,
+            _options.ExecutablePath,
+            _options.Arguments,
+            _options.Cwd,
+            Environment.GetEnvironmentVariables().Keys.Cast<string>(),
+            _era.Era.ToString().ToLowerInvariant());
+
+    private void WriteInspection(string eventType, string tool, InspectionResult inspection, int durationMs, string errorCode)
+    {
+        var decision = inspection.Action switch
+        {
+            FindingAction.Block => "block",
+            FindingAction.Flag => "flag",
+            _ => "allow",
+        };
+        var status = inspection.HasFlag ? "flagged" : "inspected";
+        WriteEvidence(
+            eventType,
+            tool,
+            decision,
+            status,
+            durationMs,
+            inspection.Findings.FirstOrDefault()?.RuleId ?? errorCode,
+            string.Empty,
+            string.Empty);
+    }
+
+    private void WriteEvidence(
+        string eventType,
+        string tool,
+        string decision,
+        string guardStatus,
+        int durationMs,
+        string errorCode,
+        string? call,
+        string? schemaHash)
+    {
+        try
+        {
+            var degraded = _verdictProvider is AxiomIpcVerdictProvider axiom && !axiom.ServiceAvailable;
+            _evidence.Write(EvidenceEvent.Create(
+                eventType,
+                tool,
+                decision,
+                degraded ? "degraded" : guardStatus,
+                durationMs,
+                errorCode,
+                _options.SessionId,
+                call ?? string.Empty,
+                _options.ServerId,
+                tool,
+                schemaHash,
+                _era.Era.ToString().ToLowerInvariant()));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Axiom MCP Guard: evidence write failed: {exception.Message}");
+        }
+    }
+
+    private static string GetToolName(JsonElement root)
+    {
+        if (JsonRpcMessage.GetParams(root) is { } parameters &&
+            parameters.ValueKind == JsonValueKind.Object &&
+            parameters.TryGetProperty("name", out var name) &&
+            name.ValueKind == JsonValueKind.String)
+        {
+            return name.GetString() ?? string.Empty;
+        }
+
+        return string.Empty;
+    }
+
+    private static JsonElement GetArguments(JsonElement root)
+    {
+        if (JsonRpcMessage.GetParams(root) is { } parameters &&
+            parameters.ValueKind == JsonValueKind.Object &&
+            parameters.TryGetProperty("arguments", out var arguments))
+        {
+            return arguments.Clone();
+        }
+
+        using var empty = JsonDocument.Parse("{}");
+        return empty.RootElement.Clone();
+    }
+
+    private static async Task PumpStderrAsync(ChildProcessHost child, CancellationToken cancellationToken)
+    {
+        using var reader = new StreamReader(child.StandardError, leaveOpen: true);
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            if (line is null)
+            {
+                return;
+            }
+
+            var redacted = new SecretDetector().Redact(line);
+            await Console.Error.WriteLineAsync($"[mcp-server] {redacted}").ConfigureAwait(false);
+        }
+    }
+
+    private static async Task IgnoreCancellationAsync(Task task)
+    {
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected on shutdown.
+        }
+    }
+
+    private static int ElapsedMilliseconds(long started) =>
+        (int)Math.Min(int.MaxValue, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+
+    private sealed record PendingCall(string Method, string ToolName, long Started);
+}
