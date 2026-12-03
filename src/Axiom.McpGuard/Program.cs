@@ -29,6 +29,11 @@ internal static class Program
             return PinCommands.Run(args[1..]);
         }
 
+        if (args.Length > 0 && string.Equals(args[0], "doctor", StringComparison.Ordinal))
+        {
+            return await DoctorCommand.RunAsync(args[1..]).ConfigureAwait(false);
+        }
+
         var separator = Array.IndexOf(args, "--");
         if (separator < 0 || separator == args.Length - 1)
         {
