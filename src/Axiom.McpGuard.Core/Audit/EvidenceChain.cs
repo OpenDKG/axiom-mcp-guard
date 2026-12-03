@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -25,26 +27,22 @@ public sealed record EvidenceChainEntry
 public sealed record ChainVerificationResult(bool Valid, int Entries, string? Error);
 
 /// <summary>
-/// Local key storage for the evidence HMAC chain. On Windows the file inherits the user's ACL; on
-/// Unix it is created 0600. A same-user attacker can still read it, so this is detection, not a
-/// hardware-backed guarantee.
+/// Local key storage for the evidence HMAC chain. On Windows the 32-byte key is protected with
+/// CurrentUser DPAPI inside a versioned <c>DPAPI1</c> envelope; on Unix it is created atomically
+/// with mode 0600.
 /// </summary>
 public static class EvidenceKeyStore
 {
     public const int KeyBytes = 32;
+
+    private static ReadOnlySpan<byte> DpapiPrefix => "DPAPI1"u8;
 
     public static byte[] LoadOrCreate(string path)
     {
         var full = Path.GetFullPath(path);
         if (File.Exists(full))
         {
-            var existing = File.ReadAllBytes(full);
-            if (existing.Length != KeyBytes)
-            {
-                throw new InvalidOperationException($"Evidence key must be {KeyBytes} bytes: {full}");
-            }
-
-            return existing;
+            return LoadExisting(full);
         }
 
         var directory = Path.GetDirectoryName(full);
@@ -54,15 +52,295 @@ public static class EvidenceKeyStore
         }
 
         var key = RandomNumberGenerator.GetBytes(KeyBytes);
-        var temporary = full + ".tmp";
-        File.WriteAllBytes(temporary, key);
-        if (!OperatingSystem.IsWindows())
+        var payload = PreparePayloadForDisk(key);
+        var temporary = CreateUniqueTempPath(full);
+
+        try
         {
-            File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            WriteKeyFile(temporary, payload);
+            File.Move(temporary, full, overwrite: false);
+            return key;
+        }
+        catch (IOException) when (File.Exists(full))
+        {
+            TryDeleteFile(temporary);
+            return LoadExisting(full);
+        }
+        catch
+        {
+            TryDeleteFile(temporary);
+            throw;
+        }
+    }
+
+    internal static byte[] ResolveKey(byte[] key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        if (key.Length > KeyBytes && key.AsSpan().StartsWith(DpapiPrefix))
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                throw new InvalidDataException("DPAPI-protected evidence key cannot be opened on this OS.");
+            }
+
+            var unprotected = WindowsDpapi.Unprotect(key.AsSpan(DpapiPrefix.Length));
+            if (unprotected.Length != KeyBytes)
+            {
+                throw new InvalidDataException(
+                    $"Unprotected evidence key must be {KeyBytes} bytes, got {unprotected.Length}.");
+            }
+
+            return unprotected;
         }
 
-        File.Move(temporary, full, overwrite: false);
         return key;
+    }
+
+    private static byte[] LoadExisting(string full)
+    {
+        var existing = File.ReadAllBytes(full);
+        if (existing.AsSpan().StartsWith(DpapiPrefix))
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                throw new InvalidDataException($"DPAPI-protected evidence key cannot be opened on this OS: {full}");
+            }
+
+            var blob = existing.AsSpan(DpapiPrefix.Length);
+            var unprotected = WindowsDpapi.Unprotect(blob);
+            if (unprotected.Length != KeyBytes)
+            {
+                throw new InvalidDataException(
+                    $"Unprotected evidence key must be {KeyBytes} bytes, got {unprotected.Length}: {full}");
+            }
+
+            return unprotected;
+        }
+
+        if (existing.Length == KeyBytes)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                MigrateLegacyKeyToDpapi(full, existing);
+            }
+
+            return existing;
+        }
+
+        throw new InvalidDataException(
+            $"Evidence key must be {KeyBytes} bytes or a valid DPAPI1 envelope: {full}");
+    }
+
+    private static void MigrateLegacyKeyToDpapi(string full, byte[] legacyKey)
+    {
+        var payload = PreparePayloadForDisk(legacyKey);
+        var temporary = CreateUniqueTempPath(full);
+        try
+        {
+            WriteKeyFile(temporary, payload);
+            File.Move(temporary, full, overwrite: true);
+        }
+        catch
+        {
+            TryDeleteFile(temporary);
+            throw;
+        }
+    }
+
+    private static byte[] PreparePayloadForDisk(byte[] key)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return key;
+        }
+
+        var protectedBlob = WindowsDpapi.Protect(key);
+        var envelope = new byte[DpapiPrefix.Length + protectedBlob.Length];
+        DpapiPrefix.CopyTo(envelope);
+        protectedBlob.CopyTo(envelope.AsSpan(DpapiPrefix.Length));
+        return envelope;
+    }
+
+    private static void WriteKeyFile(string path, byte[] payload)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            };
+            using var stream = new FileStream(path, options);
+            stream.Write(payload);
+            return;
+        }
+
+        File.WriteAllBytes(path, payload);
+    }
+
+    private static string CreateUniqueTempPath(string full) =>
+        $"{full}.tmp.{Environment.ProcessId}.{Guid.NewGuid():N}";
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (IOException)
+        {
+            // Best-effort cleanup of temporary file.
+        }
+    }
+
+    private static class WindowsDpapi
+    {
+        private const int CryptProtectUiForbidden = 0x01;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DataBlob
+        {
+            public int CbData;
+            public IntPtr PbData;
+        }
+
+        public static byte[] Protect(byte[] plaintext)
+        {
+            var inBlob = default(DataBlob);
+            var outBlob = default(DataBlob);
+            try
+            {
+                inBlob.CbData = plaintext.Length;
+                inBlob.PbData = Marshal.AllocHGlobal(plaintext.Length);
+                Marshal.Copy(plaintext, 0, inBlob.PbData, plaintext.Length);
+
+                if (!CryptProtectData(
+                        ref inBlob,
+                        null,
+                        IntPtr.Zero,
+                        IntPtr.Zero,
+                        IntPtr.Zero,
+                        CryptProtectUiForbidden,
+                        out outBlob))
+                {
+                    var error = Marshal.GetLastWin32Error();
+                    throw new CryptographicException(
+                        $"DPAPI CryptProtectData failed with Win32 error {error}.",
+                        new Win32Exception(error));
+                }
+
+                var result = new byte[outBlob.CbData];
+                Marshal.Copy(outBlob.PbData, result, 0, outBlob.CbData);
+                return result;
+            }
+            finally
+            {
+                if (inBlob.PbData != IntPtr.Zero)
+                {
+                    ZeroUnmanagedMemory(inBlob.PbData, inBlob.CbData);
+                    Marshal.FreeHGlobal(inBlob.PbData);
+                }
+
+                if (outBlob.PbData != IntPtr.Zero)
+                {
+                    _ = LocalFree(outBlob.PbData);
+                }
+            }
+        }
+
+        public static byte[] Unprotect(ReadOnlySpan<byte> protectedBlob)
+        {
+            if (protectedBlob.IsEmpty)
+            {
+                throw new InvalidDataException("DPAPI evidence key payload is empty.");
+            }
+
+            var inBlob = default(DataBlob);
+            var outBlob = default(DataBlob);
+            try
+            {
+                var managedIn = protectedBlob.ToArray();
+                inBlob.CbData = managedIn.Length;
+                inBlob.PbData = Marshal.AllocHGlobal(managedIn.Length);
+                Marshal.Copy(managedIn, 0, inBlob.PbData, managedIn.Length);
+
+                if (!CryptUnprotectData(
+                        ref inBlob,
+                        IntPtr.Zero,
+                        IntPtr.Zero,
+                        IntPtr.Zero,
+                        IntPtr.Zero,
+                        CryptProtectUiForbidden,
+                        out outBlob))
+                {
+                    var error = Marshal.GetLastWin32Error();
+                    throw new InvalidDataException(
+                        $"DPAPI CryptUnprotectData failed with Win32 error {error}.",
+                        new Win32Exception(error));
+                }
+
+                var result = new byte[outBlob.CbData];
+                Marshal.Copy(outBlob.PbData, result, 0, outBlob.CbData);
+                return result;
+            }
+            finally
+            {
+                if (inBlob.PbData != IntPtr.Zero)
+                {
+                    Marshal.FreeHGlobal(inBlob.PbData);
+                }
+
+                if (outBlob.PbData != IntPtr.Zero)
+                {
+                    ZeroUnmanagedMemory(outBlob.PbData, outBlob.CbData);
+                    _ = LocalFree(outBlob.PbData);
+                }
+            }
+        }
+
+        private static void ZeroUnmanagedMemory(IntPtr pointer, int length)
+        {
+            if (pointer == IntPtr.Zero || length <= 0)
+            {
+                return;
+            }
+
+            var zeros = new byte[length];
+            Marshal.Copy(zeros, 0, pointer, length);
+        }
+
+        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CryptProtectData(
+            ref DataBlob pDataIn,
+            string? szDataDescr,
+            IntPtr pOptionalEntropy,
+            IntPtr pvReserved,
+            IntPtr pPromptStruct,
+            int dwFlags,
+            out DataBlob pDataOut);
+
+        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CryptUnprotectData(
+            ref DataBlob pDataIn,
+            IntPtr ppszDataDescr,
+            IntPtr pOptionalEntropy,
+            IntPtr pvReserved,
+            IntPtr pPromptStruct,
+            int dwFlags,
+            out DataBlob pDataOut);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern IntPtr LocalFree(IntPtr hMem);
     }
 }
 
@@ -96,20 +374,40 @@ public static class EvidenceChain
         try
         {
             using var document = JsonDocument.Parse(last);
-            return document.RootElement.TryGetProperty("entryHash", out var entryHash) &&
-                   entryHash.ValueKind == JsonValueKind.String
-                ? entryHash.GetString() ?? Genesis
-                : Genesis;
+            if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                !document.RootElement.TryGetProperty("entryHash", out var entryHash) ||
+                entryHash.ValueKind != JsonValueKind.String)
+            {
+                throw new InvalidDataException($"Last chain entry is missing a valid 'entryHash': {chainPath}");
+            }
+
+            var value = entryHash.GetString();
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                throw new InvalidDataException($"Last chain entry has an empty 'entryHash': {chainPath}");
+            }
+
+            return value;
         }
-        catch (JsonException)
+        catch (JsonException exception)
         {
-            return Genesis;
+            throw new InvalidDataException($"Last chain entry is malformed JSON: {chainPath}", exception);
         }
     }
 
     public static ChainVerificationResult Verify(string evidencePath, string chainPath, byte[] key)
     {
         ArgumentNullException.ThrowIfNull(key);
+        byte[] resolvedKey;
+        try
+        {
+            resolvedKey = EvidenceKeyStore.ResolveKey(key);
+        }
+        catch (InvalidDataException exception)
+        {
+            return new ChainVerificationResult(false, 0, exception.Message);
+        }
+
         if (!File.Exists(evidencePath))
         {
             return new ChainVerificationResult(false, 0, $"evidence file not found: {evidencePath}");
@@ -159,8 +457,10 @@ public static class EvidenceChain
                 return new ChainVerificationResult(false, index, $"chain link mismatch at line {index + 1}");
             }
 
-            var expected = Compute(key, previous, eventHash);
-            if (!string.Equals(entry.EntryHash, expected, StringComparison.Ordinal))
+            var expected = Compute(resolvedKey, previous, eventHash);
+            var actualBytes = Encoding.UTF8.GetBytes(entry.EntryHash);
+            var expectedBytes = Encoding.UTF8.GetBytes(expected);
+            if (!CryptographicOperations.FixedTimeEquals(actualBytes, expectedBytes))
             {
                 return new ChainVerificationResult(false, index, $"HMAC mismatch at line {index + 1}");
             }

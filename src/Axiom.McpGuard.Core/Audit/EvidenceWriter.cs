@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Axiom.McpGuard.Core.JsonRpc;
 
 namespace Axiom.McpGuard.Core.Audit;
 
@@ -82,8 +83,11 @@ public sealed class EvidenceWriter
     private readonly string? _chainPath;
     private readonly byte[]? _hmacKey;
     private readonly long _maxBytes;
+    private readonly string _mutexName;
     private readonly object _gate = new();
     private string _lastHash;
+    private long _lastKnownChainLength = -1;
+    private DateTime _lastKnownChainWriteUtc = DateTime.MinValue;
 
     public EvidenceWriter(string path, long maxBytes = 2_000_000)
         : this(path, chainPath: null, hmacKey: null, maxBytes)
@@ -94,14 +98,35 @@ public sealed class EvidenceWriter
     {
         _path = System.IO.Path.GetFullPath(path);
         _chainPath = string.IsNullOrWhiteSpace(chainPath) ? null : System.IO.Path.GetFullPath(chainPath);
-        _hmacKey = hmacKey;
         _maxBytes = maxBytes;
-        if (_chainPath is not null && _hmacKey is null)
+
+        if (_chainPath is not null && hmacKey is null)
         {
             throw new ArgumentException("A chain path requires an HMAC key.", nameof(hmacKey));
         }
 
-        _lastHash = _chainPath is null ? EvidenceChain.Genesis : EvidenceChain.LoadLastHash(_chainPath);
+        if (hmacKey is not null)
+        {
+            if (hmacKey.Length != EvidenceKeyStore.KeyBytes)
+            {
+                throw new ArgumentException(
+                    $"HMAC key must be exactly {EvidenceKeyStore.KeyBytes} bytes.",
+                    nameof(hmacKey));
+            }
+
+            _hmacKey = hmacKey.ToArray();
+        }
+
+        _mutexName = BuildMutexName(_path, _chainPath);
+        if (_chainPath is not null)
+        {
+            _lastHash = EvidenceChain.LoadLastHash(_chainPath);
+            RecordChainFileState(_chainPath);
+        }
+        else
+        {
+            _lastHash = EvidenceChain.Genesis;
+        }
     }
 
     public string Path => _path;
@@ -113,41 +138,113 @@ public sealed class EvidenceWriter
         ArgumentNullException.ThrowIfNull(evidence);
         lock (_gate)
         {
-            var directory = System.IO.Path.GetDirectoryName(_path);
-            if (!string.IsNullOrWhiteSpace(directory))
+            using var mutex = new Mutex(initiallyOwned: false, name: _mutexName);
+            var acquired = false;
+            try
             {
-                Directory.CreateDirectory(directory);
+                try
+                {
+                    acquired = mutex.WaitOne();
+                }
+                catch (AbandonedMutexException)
+                {
+                    acquired = true;
+                }
+
+                var directory = System.IO.Path.GetDirectoryName(_path);
+                if (!string.IsNullOrWhiteSpace(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
+
+                if (_chainPath is not null && _hmacKey is not null)
+                {
+                    RefreshLastHashIfChanged(_chainPath);
+                }
+
+                RotateIfNeeded();
+                var json = JsonSerializer.Serialize(evidence, EvidenceJsonContext.Default.EvidenceEvent);
+                File.AppendAllText(_path, json + Environment.NewLine);
+                EnsureOwnerOnly(_path);
+
+                if (_chainPath is null || _hmacKey is null)
+                {
+                    return;
+                }
+
+                var chainDirectory = System.IO.Path.GetDirectoryName(_chainPath);
+                if (!string.IsNullOrWhiteSpace(chainDirectory))
+                {
+                    Directory.CreateDirectory(chainDirectory);
+                }
+
+                var eventHash = EvidenceChain.HashEvent(json);
+                var entry = new EvidenceChainEntry
+                {
+                    TimestampUtc = evidence.TimestampUtc,
+                    EventSha256 = eventHash,
+                    PrevHash = _lastHash,
+                    EntryHash = EvidenceChain.Compute(_hmacKey, _lastHash, eventHash),
+                };
+                var chainJson = JsonSerializer.Serialize(entry, EvidenceChainJsonContext.Default.EvidenceChainEntry);
+                File.AppendAllText(_chainPath, chainJson + Environment.NewLine);
+                EnsureOwnerOnly(_chainPath);
+                _lastHash = entry.EntryHash;
+                RecordChainFileState(_chainPath);
             }
-
-            RotateIfNeeded();
-            var json = JsonSerializer.Serialize(evidence, EvidenceJsonContext.Default.EvidenceEvent);
-            File.AppendAllText(_path, json + Environment.NewLine);
-            EnsureOwnerOnly(_path);
-
-            if (_chainPath is null || _hmacKey is null)
+            finally
             {
-                return;
+                if (acquired)
+                {
+                    mutex.ReleaseMutex();
+                }
             }
-
-            var chainDirectory = System.IO.Path.GetDirectoryName(_chainPath);
-            if (!string.IsNullOrWhiteSpace(chainDirectory))
-            {
-                Directory.CreateDirectory(chainDirectory);
-            }
-
-            var eventHash = EvidenceChain.HashEvent(json);
-            var entry = new EvidenceChainEntry
-            {
-                TimestampUtc = evidence.TimestampUtc,
-                EventSha256 = eventHash,
-                PrevHash = _lastHash,
-                EntryHash = EvidenceChain.Compute(_hmacKey, _lastHash, eventHash),
-            };
-            var chainJson = JsonSerializer.Serialize(entry, EvidenceChainJsonContext.Default.EvidenceChainEntry);
-            File.AppendAllText(_chainPath, chainJson + Environment.NewLine);
-            EnsureOwnerOnly(_chainPath);
-            _lastHash = entry.EntryHash;
         }
+    }
+
+    private void RefreshLastHashIfChanged(string chainPath)
+    {
+        if (!File.Exists(chainPath))
+        {
+            _lastHash = EvidenceChain.Genesis;
+            _lastKnownChainLength = -1;
+            _lastKnownChainWriteUtc = DateTime.MinValue;
+            return;
+        }
+
+        var info = new FileInfo(chainPath);
+        if (info.Length != _lastKnownChainLength || info.LastWriteTimeUtc != _lastKnownChainWriteUtc)
+        {
+            _lastHash = EvidenceChain.LoadLastHash(chainPath);
+            _lastKnownChainLength = info.Length;
+            _lastKnownChainWriteUtc = info.LastWriteTimeUtc;
+        }
+    }
+
+    private void RecordChainFileState(string chainPath)
+    {
+        if (!File.Exists(chainPath))
+        {
+            _lastKnownChainLength = -1;
+            _lastKnownChainWriteUtc = DateTime.MinValue;
+            return;
+        }
+
+        var info = new FileInfo(chainPath);
+        _lastKnownChainLength = info.Length;
+        _lastKnownChainWriteUtc = info.LastWriteTimeUtc;
+    }
+
+    private static string BuildMutexName(string path, string? chainPath)
+    {
+        var normalizedPath = OperatingSystem.IsWindows() ? path.ToUpperInvariant() : path;
+        var normalizedChain = chainPath is null
+            ? string.Empty
+            : OperatingSystem.IsWindows() ? chainPath.ToUpperInvariant() : chainPath;
+        var hash = Hashing.Sha256Hex(normalizedPath + "|" + normalizedChain);
+        return OperatingSystem.IsWindows()
+            ? $"Local\\Axiom.McpGuard.Evidence.{hash}"
+            : $"Axiom.McpGuard.Evidence.{hash}";
     }
 
     private static void EnsureOwnerOnly(string path)
@@ -183,6 +280,28 @@ public sealed class EvidenceWriter
 
         var lines = File.ReadAllLines(_path);
         var keep = lines.Length <= 500 ? lines : lines[^500..];
-        File.WriteAllLines(_path, keep);
+        var temporary = $"{_path}.tmp.{Environment.ProcessId}.{Guid.NewGuid():N}";
+        try
+        {
+            File.WriteAllLines(temporary, keep);
+            EnsureOwnerOnly(temporary);
+            File.Move(temporary, _path, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(temporary))
+                {
+                    File.Delete(temporary);
+                }
+            }
+            catch (IOException)
+            {
+                // Best-effort cleanup of temporary file.
+            }
+
+            throw;
+        }
     }
 }
